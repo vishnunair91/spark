@@ -1,0 +1,43 @@
+{
+  "name": "mixed",
+  "seed": 44,
+  "duration_s": 20,
+  "radar": {
+    "position_m": [0, 0, 1.5],
+    "frame_rate_hz": 20,
+    "max_range_m": 80,
+    "horizontal_fov_deg": 120,
+    "vertical_fov_deg": 60,
+    "detection_probability": 0.9
+  },
+  "ground": {
+    "x_min_m": 2,
+    "x_max_m": 40,
+    "y_min_m": -15,
+    "y_max_m": 15,
+    "height_m": 0,
+    "spacing_m": 2
+  },
+  "objects": [
+    {
+      "id": "approaching_vehicle",
+      "position_m": [50, -6, 1],
+      "velocity_mps": [-1.5, 0, 0],
+      "size_m": [4, 2, 1.5],
+      "reflector_count": 80
+    },
+    {
+      "id": "crossing_person",
+      "position_m": [18, -8, 0.9],
+      "velocity_mps": [0, 0.8, 0],
+      "size_m": [0.5, 0.5, 1.8],
+      "reflector_count": 30
+    },
+    {
+      "id": "static_obstacle",
+      "position_m": [25, 7, 1],
+      "size_m": [2, 3, 2],
+      "reflector_count": 50
+    }
+  ]
+}

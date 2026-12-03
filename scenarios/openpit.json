@@ -1,0 +1,792 @@
+{
+  "name": "openpit",
+  "seed": 7,
+  "duration_s": 300,
+  "radar": {
+    "position_m": [
+      -55,
+      0,
+      4
+    ],
+    "yaw_deg": 0,
+    "frame_rate_hz": 20,
+    "max_range_m": 150,
+    "horizontal_fov_deg": 120,
+    "vertical_fov_deg": 80,
+    "detection_probability": 0.9,
+    "return_model": {
+      "reference_range_m": 50,
+      "threshold_rel": 0.02,
+      "material_strengths": {
+        "hard": 1.0,
+        "mud": 0.25,
+        "rock": 1.3,
+        "human": 0.55,
+        "metal": 3.0
+      }
+    },
+    "sensors": [
+      {
+        "radar_id": "radar_front_top",
+        "offset_m": [
+          0,
+          0,
+          0
+        ],
+        "yaw_deg": 0,
+        "pitch_deg": 0,
+        "vertical_fov_deg": 60
+      },
+      {
+        "radar_id": "radar_front_bottom",
+        "offset_m": [
+          3.5,
+          0,
+          -3.2
+        ],
+        "yaw_deg": 0,
+        "pitch_deg": -20,
+        "max_range_m": 50,
+        "vertical_fov_deg": 60
+      },
+      {
+        "radar_id": "radar_left",
+        "offset_m": [
+          -1,
+          2.5,
+          -1
+        ],
+        "yaw_deg": 90,
+        "pitch_deg": 0
+      },
+      {
+        "radar_id": "radar_right",
+        "offset_m": [
+          -1,
+          -2.5,
+          -1
+        ],
+        "yaw_deg": -90,
+        "pitch_deg": 0
+      },
+      {
+        "radar_id": "radar_rear",
+        "offset_m": [
+          -6,
+          0,
+          -1.5
+        ],
+        "yaw_deg": 180,
+        "pitch_deg": 0
+      }
+    ],
+    "max_detections_per_frame": 400
+  },
+  "ground": {
+    "x_min_m": -60,
+    "x_max_m": 240,
+    "y_min_m": -110,
+    "y_max_m": 110,
+    "height_m": 0,
+    "spacing_m": 5,
+    "material": "rock",
+    "road": {
+      "centerline_m": [
+        [
+          -55,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          45,
+          8
+        ],
+        [
+          80,
+          25
+        ],
+        [
+          110,
+          42
+        ],
+        [
+          140,
+          48
+        ],
+        [
+          168,
+          40
+        ],
+        [
+          185,
+          18
+        ],
+        [
+          188,
+          -8
+        ],
+        [
+          175,
+          -32
+        ],
+        [
+          152,
+          -45
+        ],
+        [
+          128,
+          -42
+        ],
+        [
+          116,
+          -25
+        ],
+        [
+          114,
+          -5
+        ],
+        [
+          121,
+          12
+        ],
+        [
+          135,
+          21
+        ],
+        [
+          150,
+          21
+        ],
+        [
+          160,
+          17
+        ],
+        [
+          166,
+          9
+        ]
+      ],
+      "width_m": 20,
+      "wall_height_m": 3,
+      "wall_thickness_m": 2.5,
+      "sample_spacing_m": 2.5,
+      "surface_segments": [
+        "hard",
+        "hard",
+        "hard",
+        "mud",
+        "hard",
+        "hard",
+        "hard",
+        "mud",
+        "hard",
+        "hard",
+        "hard",
+        "hard",
+        "hard",
+        "hard",
+        "hard",
+        "hard",
+        "hard",
+        "hard"
+      ],
+      "wall_sides": [
+        "left"
+      ]
+    },
+    "depressions": [
+      {
+        "center_xy_m": [
+          24,
+          7
+        ],
+        "radius_m": 5,
+        "depth_m": 2.5,
+        "spacing_m": 1
+      },
+      {
+        "center_xy_m": [
+          138,
+          -2
+        ],
+        "radius_m": 7,
+        "depth_m": 3.0,
+        "spacing_m": 1
+      },
+      {
+        "center_xy_m": [
+          158,
+          12
+        ],
+        "radius_m": 6,
+        "depth_m": 2.5,
+        "spacing_m": 1
+      },
+      {
+        "center_xy_m": [
+          150,
+          -22
+        ],
+        "radius_m": 6,
+        "depth_m": 2.0,
+        "spacing_m": 1
+      },
+      {
+        "center_xy_m": [
+          128,
+          -30
+        ],
+        "radius_m": 7,
+        "depth_m": 3.0,
+        "spacing_m": 1
+      },
+      {
+        "center_xy_m": [
+          170,
+          10
+        ],
+        "radius_m": 6,
+        "depth_m": 2.5,
+        "spacing_m": 1
+      }
+    ],
+    "pit": {
+      "center_xy_m": [
+        150,
+        -5
+      ],
+      "radius_m": 88,
+      "depth_m": 48,
+      "terraces": 8
+    }
+  },
+  "objects": [
+    {
+      "id": "site_office",
+      "kind": "building",
+      "position_m": [
+        -40,
+        55,
+        2.5
+      ],
+      "size_m": [
+        16,
+        8,
+        5
+      ],
+      "reflector_count": 120
+    },
+    {
+      "id": "ore_pile_01",
+      "kind": "rock",
+      "position_m": [
+        -20,
+        -35,
+        3.0
+      ],
+      "size_m": [
+        14,
+        10,
+        6
+      ],
+      "reflector_count": 150
+    },
+    {
+      "id": "haul_truck_02",
+      "kind": "haul_truck",
+      "position_m": [
+        -30,
+        20,
+        3.5
+      ],
+      "size_m": [
+        11,
+        6,
+        7
+      ],
+      "reflector_count": 180
+    },
+    {
+      "id": "worker_01",
+      "kind": "worker",
+      "position_m": [
+        26,
+        13,
+        0.9
+      ],
+      "velocity_mps": [
+        1.3,
+        0,
+        0
+      ],
+      "size_m": [
+        0.6,
+        0.6,
+        1.8
+      ],
+      "reflector_count": 120,
+      "walk": {
+        "stride_hz": 1.6,
+        "swing_deg": 32,
+        "phase_rad": 0,
+        "travel_distance_m": 14
+      }
+    },
+    {
+      "id": "boulder_01",
+      "kind": "rock",
+      "position_m": [
+        25,
+        -20,
+        1.0
+      ],
+      "size_m": [
+        2.5,
+        2,
+        2
+      ],
+      "reflector_count": 50
+    },
+    {
+      "id": "rim_barrier",
+      "kind": "barrier",
+      "position_m": [
+        100,
+        60,
+        -1.2
+      ],
+      "size_m": [
+        20,
+        0.7,
+        1.2
+      ],
+      "reflector_count": 100
+    },
+    {
+      "id": "standing_worker",
+      "kind": "worker",
+      "position_m": [
+        103,
+        55,
+        -5.38
+      ],
+      "size_m": [
+        0.6,
+        0.6,
+        1.8
+      ],
+      "reflector_count": 60
+    },
+    {
+      "id": "haul_truck_01",
+      "kind": "haul_truck",
+      "position_m": [
+        193.8,
+        -1.3,
+        -14.61
+      ],
+      "size_m": [
+        11,
+        6,
+        7
+      ],
+      "reflector_count": 180
+    },
+    {
+      "id": "excavator_01",
+      "kind": "excavator",
+      "position_m": [
+        150,
+        -5,
+        -45.0
+      ],
+      "size_m": [
+        9,
+        5,
+        6
+      ],
+      "reflector_count": 150
+    },
+    {
+      "id": "bench_worker",
+      "kind": "worker",
+      "position_m": [
+        152,
+        -45,
+        -23.18
+      ],
+      "velocity_mps": [
+        0.5,
+        0,
+        0
+      ],
+      "size_m": [
+        0.6,
+        0.6,
+        1.8
+      ],
+      "reflector_count": 100,
+      "walk": {
+        "stride_hz": 1.2,
+        "swing_deg": 35,
+        "phase_rad": 1,
+        "travel_distance_m": 8
+      }
+    },
+    {
+      "id": "boulder_02",
+      "kind": "rock",
+      "position_m": [
+        190,
+        -30,
+        -19.34
+      ],
+      "size_m": [
+        4,
+        3,
+        3
+      ],
+      "reflector_count": 70
+    },
+    {
+      "id": "excavator_02",
+      "kind": "excavator",
+      "position_m": [
+        138,
+        8,
+        -29.48
+      ],
+      "size_m": [
+        9,
+        5,
+        6
+      ],
+      "reflector_count": 140
+    },
+    {
+      "id": "excavator_03",
+      "kind": "excavator",
+      "position_m": [
+        162,
+        -14,
+        -35.64
+      ],
+      "size_m": [
+        9,
+        5,
+        6
+      ],
+      "reflector_count": 140
+    },
+    {
+      "id": "dozer_01",
+      "kind": "excavator",
+      "position_m": [
+        167,
+        -2,
+        -32.38
+      ],
+      "size_m": [
+        6,
+        4,
+        3.5
+      ],
+      "reflector_count": 110
+    },
+    {
+      "id": "dumper_01",
+      "kind": "haul_truck",
+      "position_m": [
+        144,
+        6,
+        -36.33
+      ],
+      "size_m": [
+        10,
+        5,
+        5.5
+      ],
+      "reflector_count": 150
+    },
+    {
+      "id": "dumper_02",
+      "kind": "haul_truck",
+      "position_m": [
+        156,
+        4,
+        -32.06
+      ],
+      "size_m": [
+        10,
+        5,
+        5.5
+      ],
+      "reflector_count": 150
+    },
+    {
+      "id": "dumper_03",
+      "kind": "haul_truck",
+      "position_m": [
+        140,
+        -16,
+        -36.01
+      ],
+      "size_m": [
+        10,
+        5,
+        5.5
+      ],
+      "reflector_count": 150
+    },
+    {
+      "id": "service_truck",
+      "kind": "haul_truck",
+      "position_m": [
+        146,
+        -12,
+        -40.5
+      ],
+      "size_m": [
+        6,
+        2.5,
+        3
+      ],
+      "reflector_count": 90
+    },
+    {
+      "id": "container_red",
+      "kind": "building",
+      "position_m": [
+        62,
+        47,
+        1.3
+      ],
+      "size_m": [
+        3,
+        2.5,
+        2.6
+      ],
+      "reflector_count": 60
+    },
+    {
+      "id": "container_blue",
+      "kind": "building",
+      "position_m": [
+        66,
+        51,
+        1.3
+      ],
+      "size_m": [
+        3,
+        2.5,
+        2.6
+      ],
+      "reflector_count": 60
+    },
+    {
+      "id": "operator_hut",
+      "kind": "building",
+      "position_m": [
+        56,
+        43,
+        1.5
+      ],
+      "size_m": [
+        4,
+        3,
+        3
+      ],
+      "reflector_count": 70
+    },
+    {
+      "id": "light_tower_01",
+      "kind": "barrier",
+      "position_m": [
+        148,
+        2,
+        -38.0
+      ],
+      "size_m": [
+        1.2,
+        1.2,
+        8
+      ],
+      "reflector_count": 45
+    },
+    {
+      "id": "light_tower_02",
+      "kind": "barrier",
+      "position_m": [
+        142,
+        -8,
+        -38.0
+      ],
+      "size_m": [
+        1.2,
+        1.2,
+        8
+      ],
+      "reflector_count": 45
+    },
+    {
+      "id": "pipe_stack",
+      "kind": "rock",
+      "position_m": [
+        72,
+        44,
+        0.75
+      ],
+      "size_m": [
+        8,
+        2,
+        1.5
+      ],
+      "reflector_count": 60
+    },
+    {
+      "id": "debris_pile",
+      "kind": "rock",
+      "position_m": [
+        134,
+        -6,
+        -37.14
+      ],
+      "size_m": [
+        6,
+        5,
+        2
+      ],
+      "reflector_count": 80
+    },
+    {
+      "id": "pit_worker_01",
+      "kind": "worker",
+      "position_m": [
+        147,
+        9,
+        -32.97
+      ],
+      "velocity_mps": [
+        0.5,
+        0.3,
+        0
+      ],
+      "size_m": [
+        0.6,
+        0.6,
+        1.8
+      ],
+      "reflector_count": 90,
+      "walk": {
+        "stride_hz": 1.3,
+        "swing_deg": 32,
+        "phase_rad": 0.5,
+        "travel_distance_m": 7
+      }
+    },
+    {
+      "id": "pit_worker_02",
+      "kind": "worker",
+      "position_m": [
+        136,
+        5,
+        -33.38
+      ],
+      "size_m": [
+        0.6,
+        0.6,
+        1.8
+      ],
+      "reflector_count": 60
+    },
+    {
+      "id": "pit_worker_03",
+      "kind": "worker",
+      "position_m": [
+        158,
+        -10,
+        -41.1
+      ],
+      "velocity_mps": [
+        -0.6,
+        0.2,
+        0
+      ],
+      "size_m": [
+        0.6,
+        0.6,
+        1.8
+      ],
+      "reflector_count": 90,
+      "walk": {
+        "stride_hz": 1.5,
+        "swing_deg": 28,
+        "phase_rad": 2.1,
+        "travel_distance_m": 9
+      }
+    },
+    {
+      "id": "pit_worker_04",
+      "kind": "worker",
+      "position_m": [
+        135,
+        -22,
+        -34.54
+      ],
+      "size_m": [
+        0.6,
+        0.6,
+        1.8
+      ],
+      "reflector_count": 60
+    },
+    {
+      "id": "pit_worker_05",
+      "kind": "worker",
+      "position_m": [
+        150,
+        6,
+        -37.66
+      ],
+      "size_m": [
+        0.6,
+        0.6,
+        1.8
+      ],
+      "reflector_count": 60
+    },
+    {
+      "id": "bench_truck_01",
+      "kind": "haul_truck",
+      "position_m": [
+        91.8,
+        39.1,
+        -2.11
+      ],
+      "size_m": [
+        11,
+        6,
+        7
+      ],
+      "reflector_count": 150
+    },
+    {
+      "id": "bench_excavator",
+      "kind": "excavator",
+      "position_m": [
+        97,
+        -58,
+        -3.0
+      ],
+      "size_m": [
+        9,
+        5,
+        6
+      ],
+      "reflector_count": 140
+    }
+  ]
+}

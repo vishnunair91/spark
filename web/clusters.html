@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Radar Clustering Viewer</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0e14; color: #d6dbe4;
+                 font-family: "Segoe UI", system-ui, sans-serif; }
+    #scene { display: block; width: 100%; height: 100%; }
+    #panel-toggle { position: absolute; top: 12px; left: 12px; z-index: 11;
+                    width: 38px; height: 38px; border-radius: 8px; cursor: pointer;
+                    background: rgba(13, 17, 26, 0.75); color: #7fd4ff;
+                    border: 1px solid #2a3245; font-size: 17px; line-height: 1;
+                    backdrop-filter: blur(4px); }
+    #panel-toggle:hover { background: rgba(22, 50, 74, 0.9); }
+    #panel { position: absolute; top: 12px; left: 12px; background: rgba(13, 17, 26, 0.85);
+             border: 1px solid #2a3245; border-radius: 8px; padding: 12px 16px; min-width: 230px;
+             backdrop-filter: blur(4px); z-index: 10;
+             max-height: calc(100% - 24px); overflow-y: auto;
+             transform: translateX(-110%); opacity: 0; transition: transform 0.25s, opacity 0.25s;
+             pointer-events: none; }
+    #panel.open { transform: none; opacity: 1; pointer-events: auto; }
+    #panel h1 { font-size: 14px; margin: 0 0 8px; color: #7fd4ff; letter-spacing: 0.05em;
+                cursor: pointer; }
+    #panel h1::after { content: " ✕"; float: right; color: #9aa4b5; }
+    #panel label { display: flex; align-items: center; gap: 8px; font-size: 13px; margin: 4px 0;
+                   cursor: pointer; user-select: none; }
+    #radar-legend { margin-left: 22px; }
+    #radar-legend label { font-size: 12px; margin: 2px 0; color: #9aa4b5; }
+    #terrain-legend { margin: 2px 0 2px 22px; display: flex; gap: 10px; font-size: 11px;
+                      color: #9aa4b5; }
+    #terrain-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px;
+                        margin-right: 4px; }
+    #stats { margin-top: 10px; padding-top: 8px; border-top: 1px solid #2a3245; font-size: 12px;
+             line-height: 1.7; color: #9aa4b5; white-space: pre; }
+    #chase-view { margin-top: 8px; width: 100%; background: #16324a; color: #7fd4ff;
+                  border: 1px solid #2a4a66; border-radius: 6px; padding: 6px 0; font-size: 12px;
+                  cursor: pointer; }
+    #chase-view:hover { background: #1d4260; }
+    #pipeline-link { display: block; margin-top: 8px; text-align: center; font-size: 12px;
+                     color: #4cc9f0; text-decoration: none; }
+    #pipeline-link:hover { text-decoration: underline; }
+    .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+    #status { position: absolute; bottom: 12px; left: 12px; font-size: 12px; color: #9aa4b5; }
+    #status.connected { color: #6fe08b; }
+  </style>
+  <script type="importmap">
+    { "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    } }
+  </script>
+  <script type="module" src="/clusters.js"></script>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+  <button id="panel-toggle" title="Pipeline controls">☰</button>
+  <div id="panel">
+    <h1 id="panel-close">CLUSTERING PIPELINE</h1>
+    <label><input id="toggle-raw" type="checkbox" checked>
+      <span class="swatch" style="background:#6b7280"></span> Stage 1 · Raw detections</label>
+    <label><input id="toggle-snr" type="checkbox" checked>
+      <span class="swatch" style="background:linear-gradient(90deg,#222,#fff)"></span> &nbsp;&nbsp;&nbsp;&nbsp;SNR shading</label>
+    <div id="radar-legend"></div>
+    <label><input id="toggle-clusters" type="checkbox" checked>
+      <span class="swatch" style="background:#4cc9f0"></span> Stage 2 · Clusters + velocity</label>
+    <label><input id="toggle-noise" type="checkbox" checked>
+      <span class="swatch" style="background:#ef4444"></span> &nbsp;&nbsp;&nbsp;&nbsp;Noise points</label>
+    <label><input id="toggle-trails" type="checkbox" checked>
+      <span class="swatch" style="background:#facc15"></span> Stage 3 · Centroid trails</label>
+    <label><input id="toggle-tracks" type="checkbox" checked>
+      <span class="swatch" style="background:#ffffff"></span> Tracks · confirmed objects</label>
+    <label><input id="toggle-terrain" type="checkbox" checked>
+      <span class="swatch" style="background:linear-gradient(90deg,#212b40,#d6dbe0)"></span> Terrain map + contours</label>
+    <div id="terrain-legend">
+      <span><i style="background:linear-gradient(90deg,#212b40,#d6dbe0);width:22px"></i>low→high</span>
+      <span><i style="background:#ff5c2e"></i>wall</span>
+      <span><i style="background:#ffcc26"></i>edge</span>
+      <span><i style="background:#ff3380"></i>obstacle</span>
+      <span><i style="background:#ff8c1a"></i>pit</span>
+    </div>
+    <label><input id="toggle-follow" type="checkbox" checked>
+      <span class="swatch" style="background:#7fd4ff"></span> Follow vehicle</label>
+    <label><input id="toggle-moving" type="checkbox">
+      <span class="swatch" style="background:#80ed99"></span> Moving clusters only</label>
+    <button id="chase-view">Chase view (align with cabin)</button>
+    <a id="pipeline-link" href="/pipeline" target="_blank">Pipeline flow &amp; tuning →</a>
+    <div id="stats">waiting for data…</div>
+  </div>
+  <div id="status">connecting…</div>
+</body>
+</html>

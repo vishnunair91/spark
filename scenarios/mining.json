@@ -1,0 +1,135 @@
+{
+  "name": "mining",
+  "seed": 2026,
+  "duration_s": 300,
+  "radar": {
+    "position_m": [-30, 0, 4],
+    "yaw_deg": 0,
+    "frame_rate_hz": 20,
+    "max_range_m": 150,
+    "horizontal_fov_deg": 120,
+    "vertical_fov_deg": 80,
+    "detection_probability": 0.9,
+    "return_model": {
+      "reference_range_m": 50,
+      "threshold_rel": 0.02,
+      "material_strengths": {
+        "hard": 1.0, "mud": 0.25, "rock": 1.3, "human": 0.55, "metal": 1.5
+      }
+    },
+    "sensors": [
+      {
+        "radar_id": "radar_front_top",
+        "offset_m": [0, 0, 0],
+        "yaw_deg": 0,
+        "pitch_deg": 0,
+        "vertical_fov_deg": 60
+      },
+      {
+        "radar_id": "radar_front_bottom",
+        "offset_m": [3.5, 0, -3.2],
+        "yaw_deg": 0,
+        "pitch_deg": -20,
+        "max_range_m": 50,
+        "vertical_fov_deg": 60
+      },
+      {
+        "radar_id": "radar_left",
+        "offset_m": [-1, 2.5, -1],
+        "yaw_deg": 90,
+        "pitch_deg": 0
+      },
+      {
+        "radar_id": "radar_right",
+        "offset_m": [-1, -2.5, -1],
+        "yaw_deg": -90,
+        "pitch_deg": 0
+      },
+      {
+        "radar_id": "radar_rear",
+        "offset_m": [-6, 0, -1.5],
+        "yaw_deg": 180,
+        "pitch_deg": 0
+      }
+    ]
+  },
+  "ground": {
+    "x_min_m": -100,
+    "x_max_m": 200,
+    "y_min_m": -80,
+    "y_max_m": 110,
+    "height_m": 0,
+    "spacing_m": 4,
+    "material": "rock",
+    "road": {
+      "centerline_m": [[-90, 0], [-15, 0], [30, 0], [60, 35], [105, 35], [145, 75], [185, 75]],
+      "width_m": 14,
+      "wall_height_m": 8,
+      "wall_thickness_m": 3,
+      "sample_spacing_m": 2,
+      "surface_segments": ["hard", "hard", "mud", "hard", "mud", "hard"]
+    },
+    "depressions": [
+      {"center_xy_m": [15, -2], "radius_m": 2, "depth_m": 0.6, "spacing_m": 0.4},
+      {"center_xy_m": [42, 14], "radius_m": 3.5, "depth_m": 1.8, "spacing_m": 0.5},
+      {"center_xy_m": [85, 34], "radius_m": 2.5, "depth_m": 0.9, "spacing_m": 0.5}
+    ],
+    "pit": {
+      "center_xy_m": [110, -45],
+      "radius_m": 65,
+      "depth_m": 18,
+      "terraces": 5
+    }
+  },
+  "objects": [
+    {
+      "id": "haul_truck_01", "kind": "haul_truck",
+      "position_m": [52, 25, 3.5], "velocity_mps": [0, 0, 0],
+      "size_m": [11, 6, 7], "reflector_count": 180
+    },
+    {
+      "id": "excavator_01", "kind": "excavator",
+      "position_m": [105, 25, 3], "size_m": [9, 5, 6], "reflector_count": 150
+    },
+    {
+      "id": "ore_pile_01", "kind": "rock",
+      "position_m": [16, -18, 3], "size_m": [12, 10, 6], "reflector_count": 180
+    },
+    {
+      "id": "ore_pile_02", "kind": "rock",
+      "position_m": [-15, 28, 4], "size_m": [16, 12, 8], "reflector_count": 180
+    },
+    {
+      "id": "boulder_01", "kind": "rock",
+      "position_m": [8, 4, 1], "size_m": [2.5, 2, 2], "reflector_count": 50
+    },
+    {
+      "id": "boulder_02", "kind": "rock",
+      "position_m": [60, 30, 2], "size_m": [5, 4, 4], "reflector_count": 80
+    },
+    {
+      "id": "barrier_01", "kind": "barrier",
+      "position_m": [40, -28, 0.6], "size_m": [18, 0.7, 1.2], "reflector_count": 100
+    },
+    {
+      "id": "site_office", "kind": "building",
+      "position_m": [-45, 45, 2.5], "size_m": [16, 8, 5], "reflector_count": 120
+    },
+    {
+      "id": "worker_01", "kind": "worker",
+      "position_m": [6, 3, 0.9], "velocity_mps": [0.6, 0, 0],
+      "size_m": [0.6, 0.6, 1.8], "reflector_count": 120,
+      "walk": {"stride_hz": 1.4, "swing_deg": 30, "phase_rad": 0, "travel_distance_m": 8}
+    },
+    {
+      "id": "worker_02", "kind": "worker",
+      "position_m": [18, -3, 0.9], "velocity_mps": [0, 0.5, 0],
+      "size_m": [0.6, 0.6, 1.8], "reflector_count": 120,
+      "walk": {"stride_hz": 1.2, "swing_deg": 35, "phase_rad": 1, "travel_distance_m": 6}
+    },
+    {
+      "id": "standing_worker", "kind": "worker",
+      "position_m": [28, -4, 0.9], "size_m": [0.6, 0.6, 1.8], "reflector_count": 60
+    }
+  ]
+}

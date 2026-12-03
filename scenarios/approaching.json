@@ -1,0 +1,29 @@
+{
+  "name": "approaching",
+  "seed": 42,
+  "duration_s": 15,
+  "radar": {
+    "position_m": [0, 0, 1],
+    "yaw_deg": 0,
+    "frame_rate_hz": 20,
+    "max_range_m": 100,
+    "horizontal_fov_deg": 120,
+    "vertical_fov_deg": 60,
+    "detection_probability": 0.95,
+    "noise": {
+      "range_std_m": 0.05,
+      "azimuth_std_deg": 0.2,
+      "elevation_std_deg": 0.2,
+      "radial_velocity_std_mps": 0.05
+    }
+  },
+  "objects": [
+    {
+      "id": "vehicle_1",
+      "position_m": [50, 0, 1],
+      "velocity_mps": [-2, 0, 0],
+      "size_m": [4, 2, 1.5],
+      "reflector_count": 80
+    }
+  ]
+}

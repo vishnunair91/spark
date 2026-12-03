@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mining radar | Truck cabin</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <main id="simulator">
+    <canvas id="world" aria-label="3D mining area viewed from the truck cabin"></canvas>
+    <header class="toolbar">
+      <div class="brand"><span class="brand-mark">M</span><div>MINING RADAR LAB<small>HAUL 07 / OPERATOR CABIN</small></div></div>
+      <div class="toolbar-actions">
+        <span id="connection" class="badge">CONNECTING</span>
+        <label class="scenario-label">SCENE <select id="scenario" aria-label="Scenario"></select></label>
+        <button id="mining">Load mining site</button>
+        <button id="open-config" class="quiet">Radar config</button>
+        <button id="restart" class="quiet">Restart scene</button>
+      </div>
+    </header>
+    <button id="site-toggle" title="Scene panel" aria-label="Toggle scene panel">☰</button>
+    <section class="site-card" id="site-card">
+      <button id="site-close" type="button" aria-label="Close panel">✕</button>
+      <div id="sensor-layout" class="eyebrow">LIVE SIMULATION / RADAR ARRAY</div>
+      <h1>Open-pit operations</h1>
+      <p>Cabin perspective. Move freely across the site.</p>
+      <div class="site-stats"><span>SCENE <strong id="scene-name">--</strong></span><span>FRAME <strong id="frame-id">--</strong></span></div>
+      <div id="sensor-counts" class="sensor-counts" aria-label="Radar detection counts"></div>
+      <div class="weather-controls" aria-label="Visibility controls">
+        <label class="toggle"><input id="fog" type="checkbox" checked> Dense fog</label>
+        <label class="toggle"><input id="night" type="checkbox"> Night view</label>
+      </div>
+      <div id="visibility-mode" class="visibility-mode" aria-live="polite">DENSE FOG / LOW VISIBILITY</div>
+      <label class="toggle"><input id="radar-hud" type="checkbox"> Radar HUD overlay</label>
+      <label class="slider-row" title="How strongly the distance (path) lines of the HUD are drawn on the windshield">Distance line opacity <output id="path-opacity-value" for="path-opacity">100%</output>
+        <input id="path-opacity" type="range" min="0" max="100" step="5" value="100"></label>
+      <p class="sensor-note" id="hud-note">Perceived contours &amp; tracks from the pipeline (9002) —
+        radar sees through fog; the overlay shows what it <em>believes</em>, not ground truth.</p>
+      <label class="toggle"><input id="points" type="checkbox"> Show measured radar points</label>
+    <label class="toggle"><input id="sensor-colors" type="checkbox"> Colour points by sensor</label>
+      <p class="sensor-note">Visibility effects do not reduce the radar stream.</p>
+      <label class="toggle"><input id="voice" type="checkbox"> JARVIS: stop alerts, hold V to talk</label>
+      <label class="toggle"><input id="hands-free" type="checkbox"> Hey Jarvis: hands-free, answers only</label>
+      <p class="sensor-note" id="voice-note">Two separate modes of the assistant (pipeline, 9002); switching one on
+        switches the other off. JARVIS announces when the truck must stop and answers while <kbd>V</kbd> or TALK
+        is held. Hey Jarvis keeps the microphone open and only answers: say “Hey Jarvis” to start,
+        “Bye Jarvis” to end.</p>
+      <button id="look-forward" class="quiet">Centre view</button>
+    </section>
+    <div id="error" role="alert" hidden></div>
+    <div class="windshield-top"></div>
+    <div class="pillar pillar-left"></div>
+    <div class="pillar pillar-right"></div>
+    <div class="crosshair"><span></span><i></i></div>
+    <div id="hud-glass" class="hud-glass" hidden>
+      <div class="hud-status-line"><span>RADAR ASSIST / SIM</span><span id="hud-status">PIPELINE CONNECTING</span><span id="hud-coverage"></span></div>
+      <div class="hud-readouts">
+        <div class="hud-readout"><strong id="hud-speed">0</strong><span>km/h</span></div>
+        <div class="hud-readout"><strong id="hud-hazard">--</strong><span id="hud-hazard-label">NO LIVE MAP</span></div>
+      </div>
+    </div>
+    <aside id="radar-inspection" class="radar-aim folded" aria-label="Radar aiming controls" hidden>
+      <div class="aim-heading" title="Show or hide the radar aiming controls"><span>RADAR AIM</span><span id="inspection-returns" title="Returns this radar reported in its latest frame"></span><span>SIM</span><button id="aim-fold" type="button" aria-expanded="false" aria-label="Show the radar aiming controls">▸</button></div>
+      <div id="inspection-sensors" class="aim-sensors" role="group" aria-label="Radar to aim"></div>
+      <div class="aim-dials">
+        <canvas id="coverage-diagram" width="168" height="168" title="Configured horizontal field of view; not a clearance map" aria-label="Schematic horizontal radar field of view"></canvas>
+        <div class="aim-knob-box">
+          <div id="inspection-knob" class="aim-knob" role="slider" tabindex="0" aria-label="Radar aim angle" aria-disabled="true"><i id="inspection-knob-face"></i></div>
+          <div class="aim-knob-ends"><span id="inspection-low">DOWN</span><span id="inspection-high">UP</span></div>
+        </div>
+      </div>
+      <div class="aim-row">
+        <span id="inspection-angle" class="aim-angle">Waiting for simulator</span>
+        <button id="inspection-return" type="button" disabled>Return</button>
+      </div>
+      <p id="inspection-status" role="status">Connect to the simulator to aim a radar.</p>
+    </aside>
+    <div class="heading-strip" title="Drag the windshield to look around">HEADING <strong id="heading">000</strong><span>DEG</span><span class="divider">|</span><span id="look-hint">Drag the windshield to look around</span></div>
+    <section class="dashboard" aria-label="Truck instruments">
+      <div class="dash-top"></div>
+      <div class="steering-wheel"><div class="wheel-centre">HAUL<span>07</span></div><div class="wheel-spoke"></div></div>
+      <div class="instrument speed-instrument">
+        <div class="eyebrow">GROUND SPEED</div>
+        <div class="speed"><strong id="speed">0.0</strong><span>KM/H</span></div>
+        <div class="speed-track"><i id="speed-bar"></i></div>
+        <div class="drive-status"><span id="drive-light"></span><span id="drive-state">BRAKED</span><span class="mode">FREE DRIVE</span></div>
+      </div>
+      <div class="instrument position-instrument">
+        <div class="eyebrow">WORLD POSITION / METRES</div>
+        <dl><dt>X</dt><dd id="position-x">--</dd><dt>Y</dt><dd id="position-y">--</dd><dt>Z</dt><dd id="position-z">--</dd></dl>
+        <div class="stream-label"><span class="live-dot"></span>TCP STREAM ACTIVE<span id="range">-- M</span></div>
+        <small>Truck pose / synchronized radar mounts</small>
+      </div>
+      <div class="instrument radar-instrument">
+        <div class="radar-title"><span class="eyebrow">LIVE RADAR</span><span id="point-count">0 POINTS</span></div>
+        <canvas id="radar" width="300" height="150" aria-label="Top-down radar detections" hidden></canvas>
+        <div id="radar-hidden"><strong>POINTS HIDDEN</strong><span>Radar data is still streaming</span></div>
+        <div id="radar-legend" class="radar-legend" hidden><span><i class="approaching"></i>Approaching</span><span><i class="receding"></i>Receding / static</span></div>
+      </div>
+      <div class="instrument tilt-instrument">
+        <div class="eyebrow">FRONT RADARS / TILT</div>
+        <div class="tilt-body">
+          <div id="tilt-stick" class="tilt-stick" role="slider" aria-orientation="vertical" aria-label="Tilt both front radars" aria-disabled="true" title="Push up or down to tilt both front radars together (keys R / F). It springs back; the radars stay where they are."><i id="tilt-stick-knob"></i></div>
+          <div class="tilt-readout">
+            <strong id="tilt-angle">--</strong>
+            <span id="tilt-detail">Waiting for simulator</span>
+            <button id="tilt-level" type="button" disabled title="Return both front radars to their default tilt (key C)">LEVEL <kbd>C</kbd></button>
+          </div>
+        </div>
+      </div>
+    </section>
+    <footer class="control-bar">
+      <div class="key-group"><kbd>W</kbd><kbd>S</kbd><span>Forward / reverse</span></div>
+      <div class="key-group"><kbd>A</kbd><kbd>D</kbd><span>Steer left / right</span></div>
+      <div class="key-group"><kbd>SPACE</kbd><span>Brake</span></div>
+      <div class="key-group"><kbd>R</kbd><kbd>F</kbd><span>Front radars up / down</span></div>
+      <div class="key-group"><kbd>C</kbd><span>Level radars</span></div>
+      <div class="key-group"><kbd>V</kbd><span>Talk to JARVIS</span></div>
+      <span class="poc-note">POC / NO COLLISION PHYSICS</span>
+    </footer>
+    <section class="quick-toggles" aria-label="Quick view toggles">
+      <button id="quick-fog" type="button" data-toggles="fog" aria-pressed="true">FOG<span>ON</span></button>
+      <button id="quick-hud" type="button" data-toggles="radar-hud" aria-pressed="false">HUD<span>OFF</span></button>
+      <button id="quick-voice" type="button" data-toggles="voice" aria-pressed="false" title="JARVIS: announces when the truck must stop; hold V to talk. Switches Hey Jarvis off.">JARVIS<span>OFF</span></button>
+      <button id="quick-hands-free" type="button" data-toggles="hands-free" aria-pressed="false" title="Hey Jarvis: hands-free, it only answers. Say “Hey Jarvis” to talk, “Bye Jarvis” to end. Switches JARVIS off.">HEY JARVIS<span>OFF</span></button>
+    </section>
+    <section id="voice-bar" class="voice-bar" aria-label="JARVIS voice assistant" hidden>
+      <button id="voice-talk" type="button" aria-pressed="false" title="Hold to talk (V). A short tap keeps the microphone open.">TALK<span>HOLD V</span></button>
+      <div class="voice-text">
+        <div id="voice-status" class="voice-status">CONNECTING</div>
+        <div id="voice-said" class="voice-said" aria-live="polite"></div>
+        <div id="voice-heard" class="voice-heard"></div>
+      </div>
+    </section>
+    <div id="rear-view" class="rear-view" hidden>
+      <canvas id="rear-canvas" aria-label="Rear camera view, shown while reversing"></canvas>
+      <span>REAR CAMERA</span>
+      <div id="rear-hazard" class="rear-hazard" aria-live="polite" hidden>
+        <strong id="rear-hazard-distance">--</strong><em id="rear-hazard-label">NO LIVE MAP</em>
+      </div>
+    </div>
+    <div id="config-modal" class="config-overlay" hidden>
+      <div class="config-dialog tuning-panel" role="dialog" aria-label="Radar configuration">
+        <div class="config-header">
+          <span>RADAR CONFIGURATION</span>
+          <button id="close-config" type="button" aria-label="Close">&times;</button>
+        </div>
+      <form id="tuning-form">
+        <label>Sensor<select id="tuning-radar"><option value="all">All radars</option></select></label>
+        <fieldset class="config-section" id="mounting-section">
+          <legend>Mounting (per sensor)</legend>
+          <div class="tuning-grid">
+            <label>Offset X / fwd (m)<input id="tune-offset_x" type="number" min="-30" max="30" step="0.1" required></label>
+            <label>Offset Y / left (m)<input id="tune-offset_y" type="number" min="-30" max="30" step="0.1" required></label>
+            <label>Offset Z / up (m)<input id="tune-offset_z" type="number" min="-30" max="30" step="0.1" required></label>
+            <label>Yaw / heading (deg)<input id="tune-yaw_deg" type="number" min="-180" max="360" step="1" required></label>
+            <label>Pitch / tilt (deg)<input id="tune-pitch_deg" type="number" min="-90" max="90" step="1" required></label>
+          </div>
+          <p class="tuning-note">Position is relative to the truck. Negative pitch aims down. Select a single sensor to edit.</p>
+        </fieldset>
+        <fieldset class="config-section">
+          <legend>Detection</legend>
+          <div class="tuning-grid">
+            <label>Max range (m)<input id="tune-max_range_m" type="number" min="0.2" max="300" step="0.1" required></label>
+            <label>Rate / radar (Hz)<input id="tune-frame_rate_hz" type="number" min="1" max="40" step="1" required></label>
+            <label>Detection probability<input id="tune-detection_probability" type="number" min="0" max="1" step="0.01" required></label>
+            <label>Noise multiplier<input id="tune-noise_scale" type="number" min="0" max="5" step="0.1" required></label>
+          </div>
+        </fieldset>
+        <fieldset class="config-section">
+          <legend>Field of view</legend>
+          <div class="tuning-grid">
+            <label>Horizontal FOV (deg)<input id="tune-horizontal_fov_deg" type="number" min="1" max="360" step="1" required></label>
+            <label>Vertical FOV (deg)<input id="tune-vertical_fov_deg" type="number" min="1" max="180" step="1" required></label>
+          </div>
+        </fieldset>
+        <fieldset class="config-section">
+          <legend>Return model</legend>
+          <div class="tuning-grid">
+            <label>Return threshold (rel)<input id="tune-threshold_rel" data-material-tuning type="number" min="0" max="10" step="0.001" required></label>
+            <label>Hard strength<input id="tune-hard" data-material-tuning type="number" min="0" max="10" step="0.05" required></label>
+            <label>Mud strength<input id="tune-mud" data-material-tuning type="number" min="0" max="10" step="0.05" required></label>
+            <label>Human strength<input id="tune-human" data-material-tuning type="number" min="0" max="10" step="0.05" required></label>
+            <label>Rock / wall strength<input id="tune-rock" data-material-tuning type="number" min="0" max="10" step="0.05" required></label>
+            <label>Metal strength<input id="tune-metal" data-material-tuning type="number" min="0" max="10" step="0.05" required></label>
+          </div>
+        </fieldset>
+        <fieldset class="config-section">
+          <legend>Multipath / ghost targets</legend>
+          <div class="tuning-grid">
+            <label>Ghost probability<input id="tune-ghost_probability" type="number" min="0" max="1" step="0.05" required></label>
+          </div>
+          <p class="tuning-note">Chance per frame that a mirrored (ghost) return appears. 0 disables ghosts.
+            Available when the scene defines multipath mirrors (openpit).</p>
+        </fieldset>
+        <button id="apply-tuning" type="submit">Apply settings</button>
+        <p id="tuning-status" role="status">Loading current settings...</p>
+        <p class="tuning-note">Relative return model, not calibrated RCS. Fog/night only affect the view.</p>
+      </form>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

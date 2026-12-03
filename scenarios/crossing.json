@@ -1,0 +1,28 @@
+{
+  "name": "crossing",
+  "seed": 43,
+  "duration_s": 20,
+  "radar": {
+    "position_m": [0, 0, 1],
+    "frame_rate_hz": 20,
+    "max_range_m": 100,
+    "horizontal_fov_deg": 120,
+    "vertical_fov_deg": 60
+  },
+  "objects": [
+    {
+      "id": "pedestrian_1",
+      "position_m": [20, -10, 0.9],
+      "velocity_mps": [0, 1, 0],
+      "size_m": [0.5, 0.5, 1.8],
+      "reflector_count": 30
+    },
+    {
+      "id": "vehicle_1",
+      "position_m": [35, 18, 1],
+      "velocity_mps": [0, -1.8, 0],
+      "size_m": [4, 2, 1.5],
+      "reflector_count": 80
+    }
+  ]
+}

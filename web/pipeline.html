@@ -1,0 +1,641 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radar Perception Pipeline — State Flow, Algorithms &amp; Tuning</title>
+<style>
+  :root { --bg: #0b0e14; --card: #141a26; --line: #2a3245; --text: #dfe6f0;
+          --muted: #9aa4b5; --accent: #4cc9f0; --ok: #80ed99; --warn: #ffa94d; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.6 "Segoe UI", system-ui, sans-serif; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  header { padding: 26px 20px 4px; text-align: center; }
+  header h1 { margin: 0; font-size: 21px; letter-spacing: 2px; font-weight: 600; }
+  header p { color: var(--muted); margin: 8px auto 0; max-width: 780px; font-size: 13px; }
+  #status { text-align: center; font-size: 12px; color: var(--muted); margin: 8px 0 0; }
+  #status.err { color: #ff6b6b; }
+  .toolbar { display: flex; justify-content: center; gap: 12px; margin-top: 10px; }
+  main { max-width: 900px; margin: 10px auto 70px; padding: 0 16px; }
+
+  /* ---------- state flow diagram ---------- */
+  #flowchart { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+               padding: 22px 18px; margin: 20px 0 34px; }
+  #flowchart h2 { margin: 0 0 14px; font-size: 13px; letter-spacing: 2px; color: var(--accent);
+                  text-align: center; font-weight: 700; }
+  .fc-row { display: flex; justify-content: center; align-items: center; gap: 10px; }
+  .fc-node { display: block; background: #0d1422; border: 1px solid #33527a; border-radius: 8px;
+             padding: 7px 14px; text-align: center; min-width: 300px; color: var(--text); }
+  .fc-node:hover { border-color: var(--accent); text-decoration: none; }
+  .fc-node b { display: block; font-size: 13px; }
+  .fc-node small { color: var(--muted); font-size: 11px; }
+  .fc-node .tag { color: var(--warn); font-size: 10px; letter-spacing: 1.4px; font-weight: 700; }
+  .fc-arrow { text-align: center; color: var(--accent); line-height: 1.1; font-size: 15px; }
+  .fc-arrow small { display: block; color: #7b8699; font-size: 10.5px; }
+  .fc-branch { color: var(--muted); font-size: 11px; border: 1px dashed var(--line);
+               border-radius: 7px; padding: 5px 10px; max-width: 200px; }
+  .fc-branch b { color: var(--ok); font-size: 11px; }
+
+  /* ---------- learning sections ---------- */
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+            padding: 20px 24px; margin-bottom: 26px; scroll-margin-top: 14px; }
+  section.passive { border-style: dashed; }
+  .step-tag { font-size: 10px; letter-spacing: 1.8px; color: var(--accent); font-weight: 700; }
+  section h2 { margin: 3px 0 2px; font-size: 19px; font-weight: 600; }
+  .algo { color: var(--warn); font-size: 13px; margin: 0 0 12px; }
+  h3 { font-size: 12px; letter-spacing: 1.6px; color: #5d84bd; margin: 18px 0 6px;
+       font-weight: 700; text-transform: uppercase; }
+  section p { margin: 6px 0; color: #c6cfdb; font-size: 13.5px; }
+  section ol, section ul { margin: 6px 0; padding-left: 22px; color: #c6cfdb; font-size: 13.5px; }
+  section li { margin: 4px 0; }
+  code { background: #0d1320; border: 1px solid #1d2535; border-radius: 4px; padding: 0 5px;
+         font-size: 12.5px; color: #9fd0ff; }
+  .io { color: #7b8699; font-size: 11.5px; font-family: Consolas, monospace; margin-top: 2px; }
+  .badge { float: right; font-size: 10px; letter-spacing: 1px; padding: 2px 9px;
+           border-radius: 10px; border: 1px solid var(--line); color: var(--muted); }
+  .badge.on { color: var(--ok); border-color: #2e7a44; }
+  .badge.off { color: #ff6b6b; border-color: #7a2e2e; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 4px; }
+  td { padding: 6px 8px 6px 0; border-top: 1px solid #1d2535; vertical-align: top; }
+  td.name { white-space: nowrap; font-family: Consolas, monospace; }
+  td.name small { display: block; color: #5d84bd; font-size: 10px; }
+  td.help { color: var(--muted); }
+  td.ctl { white-space: nowrap; text-align: right; }
+  td.ctl small { display: block; color: #7b8699; font-size: 10px; }
+  input[type=number] { width: 90px; background: #0d1320; color: var(--text);
+                       border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px; }
+  input.changed { border-color: var(--warn); }
+  .actions { margin-top: 12px; display: flex; gap: 10px; align-items: center; }
+  button { background: #16324a; color: #7fd4ff; border: 1px solid #2a4a66; border-radius: 6px;
+           padding: 6px 14px; font-size: 12px; cursor: pointer; }
+  button:hover { background: #1d4260; }
+  .result { font-size: 11.5px; color: var(--muted); }
+  .result.ok { color: var(--ok); }
+  .result.err { color: #ff6b6b; }
+  .note { color: #7b8699; font-size: 11.5px; text-align: center; margin-top: 10px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>RADAR PERCEPTION PIPELINE</h1>
+  <p>State flow of the whole process, what each algorithm does and why, and every tuning
+     parameter. Values are live from the running pipeline; edits apply to the running
+     stages immediately (<a href="/">3D viewer</a> ·
+     <a href="http://localhost:9001/">cabin simulator</a>).</p>
+  <div class="toolbar">
+    <button id="save">Save on server (persists across restarts)</button>
+    <button id="download">Download pipeline_tuning.json</button>
+    <button id="reload">Reload values</button>
+  </div>
+  <p id="status">loading…</p>
+</header>
+
+<main>
+  <!-- ================= STATE FLOW ================= -->
+  <div id="flowchart">
+    <h2>STATE FLOW — click a stage for details</h2>
+    <div id="fc"></div>
+  </div>
+  <!-- learning sections are rendered here by JS -->
+  <div id="sections"></div>
+  <p class="note">Live changes are applied in memory only. <b>Save on server</b> writes them to
+    <code>pipeline_tuning.json</code> next to <code>scheduler.py</code>, which is picked up
+    automatically on the next start (or pass <code>--tuning my_file.json</code>).
+    Radar sensor behaviour (range, FOV, noise, ghosts, mounting) is tuned in the simulator
+    UI on <a href="http://localhost:9001/">port 9001 → Radar config</a>.</p>
+</main>
+
+<script>
+"use strict";
+
+/* ============================ CONTENT ============================
+   Learning material per stage. `params: true` sections also render the live
+   tuning table from GET /tuning. HTML strings are trusted local content.   */
+
+const SECTIONS = [
+  {
+    short: "Five-sensor simulator / real mine recordings", id: "radar", step: "STEP 1", title: "Radar stream", params: false,
+    algorithm: "Five-sensor radar simulator (or real mine recordings via real_data_player.py)",
+    io: "out → TCP JSON frames {radar_id, radar_pose, detections[range, azimuth, elevation, doppler, snr]} @ 20 Hz",
+    what: `
+      <p>The pipeline consumes a stream of <b>radar detections</b>. Each detection is a
+      single echo: how far away it was (<i>range</i>), in which direction (<i>azimuth</i>,
+      <i>elevation</i>), how fast it moved along the beam (<i>radial velocity</i> — the
+      Doppler measurement) and how strong the echo was (<i>SNR</i>). A radar never sees
+      "objects" — only these points, several thousand per second, mixed with noise and
+      <b>multipath ghosts</b> (echoes that bounced off reflective surfaces and appear where
+      nothing exists).</p>
+      <p>In simulation the five sensors (front top/bottom, left, right, rear) are mounted on
+      the haul truck and follow its pose. The simulator is physically honest about
+      <b>occlusion</b>: for every azimuth sector it tracks the elevation horizon of the
+      nearest reflectors, so radar waves do not penetrate walls, machines or pit rims —
+      anything behind a solid surface is shadowed, exactly as a real radar would see it.
+      The same TCP protocol is produced by
+      <code>real_data_player.py</code> from the Kvarntorp mine dataset, so the whole pipeline
+      runs unmodified on real underground radar data.</p>`,
+    why: `<p>Everything downstream exists to answer one question from these raw points:
+      <b>"what is around the truck, and is any of it about to be hit?"</b></p>`,
+  },
+  {
+    short: "World projection + bounded frame queue", id: "scheduler", step: "STEP 2", title: "Scheduler — world projection + frame queue",
+    params: false,
+    algorithm: "Sensor→world coordinate transform, stream merge, bounded queue",
+    io: "out → rows [t, x, y, z, radial_v, snr] on frame_queue · hooks: pose / points / scenario-change",
+    what: `
+      <p>Each sensor reports detections in its own spherical frame. The scheduler uses the
+      sensor's mounted pose (position + yaw/pitch on the moving truck) to project every
+      detection into <b>world coordinates</b> (x forward, y left, z up), then merges all five
+      sensors into one time-ordered stream of rows <code>[t, x, y, z, v, snr]</code>.</p>
+      <p>A bounded queue decouples the radar rate from processing speed: under overload the
+      <i>oldest</i> frames are dropped first, so the pipeline always works on fresh data and
+      can never fall behind reality — a hard requirement for collision avoidance.</p>
+      <p>It also watches the stream's <code>scenario_epoch</code>: when the world changes
+      (scenario switch), every learned stage (ground model, terrain map, tracks, window) is
+      reset so two different worlds are never merged into one map.</p>`,
+    why: `<p>All later stages can reason in one common metric frame and trust that a point's
+      position already accounts for where the truck and the sensor were at that moment.</p>`,
+  },
+  {
+    short: "Self-calibrating percentile ground model", id: "ground_filter", step: "STEP 3", title: "Ground filter", params: true,
+    algorithm: "Self-calibrating per-cell ground model — robust percentile estimation",
+    io: "in → rows [t,x,y,z,v,snr] · out → same rows minus below-ground ghosts and overhead clutter",
+    what: `
+      <p>Multipath ghosts often appear <b>below the ground surface</b> (the echo's path via a
+      reflection is longer, so the target is placed too deep). Real ground obviously cannot
+      be seen from below — but to exploit that, the filter first has to know where the
+      ground <i>is</i>, without any map or truth data.</p>
+      <h3>How it works</h3>
+      <ol>
+        <li>The world is divided into a grid (<code>cell_m</code>). Every cell keeps the most
+            recent height observations that fell into it (<code>window_s</code>,
+            capped at <code>per_cell_cap</code>).</li>
+        <li>The cell's ground height is estimated as a <b>low percentile</b>
+            (<code>percentile</code>, default 5%) of those heights. A percentile — unlike a
+            mean — is <i>robust</i>: points on top of machines, people or berms barely move
+            it, because most returns a cell collects over time really are ground.</li>
+        <li>Each incoming point is tested against an acceptance band:
+            deeper than <code>ground − margin_m</code> → discarded as a below-ground ghost;
+            higher than <code>ground + max_height_m</code> → discarded as overhead clutter.</li>
+        <li>A <b>slope constraint</b> (<code>max_slope_deg</code>) stops the model itself from
+            being poisoned: a cell's estimate may not drop faster relative to its neighbours
+            than the steepest credible slope, so a cluster of deep ghosts cannot drag the
+            learned ground down after them.</li>
+        <li><b>Fail-open:</b> a cell with fewer than <code>min_samples</code> observations
+            filters nothing. When unsure, let everything through — losing a real obstacle is
+            worse than keeping a ghost.</li>
+      </ol>
+      <p>The remaining knobs (<code>refresh_interval_s</code>, <code>learn_interval_s</code>,
+      <code>learn_cap_per_batch</code>) are pure performance throttles: ground changes
+      slowly, so estimates don't need recomputing at 20 Hz. They bought a 21× speed-up with
+      no measurable accuracy cost.</p>`,
+    why: `<p>Measured on the openpit scene: ~91% of multipath ghost points are removed while
+      real returns pass untouched. Clustering and tracking downstream see far less garbage,
+      which directly reduces false tracks.</p>`,
+  },
+  {
+    short: "Static-structure map + residual subtraction", id: "terrain_map", step: "STEP 3b + 3c", title: "Terrain map + residual subtraction",
+    params: true,
+    algorithm: "Static-structure grid map (drivable / slope / wall / edge / obstacle) "
+               + "+ map-residual subtraction with an ego-compensated Doppler guard",
+    io: "in → cleaned rows · out → map cells for the viewer + only map-unexplained rows for clustering",
+    what: `
+      <p>The static world — pit walls, benches, berms, drop-offs — is itself safety-relevant
+      and also 95%+ of all radar returns. This stage learns it, classifies it for the
+      operator's contour map, and then <b>subtracts</b> it from the stream so that the later
+      stages only ever see what the map <i>cannot explain</i>: objects.</p>
+      <h3>Map building & classification (3b)</h3>
+      <ol>
+        <li>Like the ground filter, a grid accumulates height observations per cell
+            (<code>cell_m</code>, <code>per_cell_cap</code>); a cell participates once it has
+            <code>min_samples</code> points.</li>
+        <li>Each cell is classified from its height distribution and its neighbours:
+            <b>DRIVABLE</b> — flat; <b>SLOPE</b> — grade above <code>slope_deg</code>;
+            <b>WALL</b> — vertical span over <code>wall_height_m</code> <i>and</i> grade over
+            <code>wall_slope_deg</code> (the span rule keeps smooth steep ramps from
+            becoming walls); <b>EDGE</b> — a flat cell (span under <code>flat_span_m</code>,
+            the "flat lip" rule that kills speckle) next to a drop of more than
+            <code>edge_drop_m</code>.</li>
+        <li><b>OBSTACLE promotion:</b> a compact island of WALL cells
+            (8-connected, at most <code>obstacle_max_cells</code>) that is mostly surrounded
+            by drivable ground and rises at least <code>obstacle_rise_m</code> above <i>all</i>
+            its bordering ground is re-labelled OBSTACLE — the signature of a parked machine
+            or boulder rather than a pit wall.</li>
+        <li><b>RCS split (machine parked against a wall):</b> a machine touching a wall
+            merges into one big WALL component, so the geometric promotion above cannot
+            fire. But metal machinery is a corner reflector — its radar cross-section is
+            far larger than rock. Inside a large WALL component, cells whose mean RCS is
+            at least <code>obstacle_snr_ratio</code> × the component's median are
+            re-labelled OBSTACLE. When the radar reports no RCS (e.g. the Kvarntorp
+            recordings), raw echo strength is used instead against a <i>local</i> median,
+            since received power falls with range.</li>
+        <li><b>PIT (pothole) detection:</b> a negative obstacle too shallow for the EDGE rule
+            still swallows a wheel. A cell whose learned floor lies at least
+            <code>pit_min_depth_m</code> below the median ground of its observed
+            surroundings (5×5 neighborhood, at least <code>pit_min_neighbors</code>
+            reference cells; median, not minimum, so the pit's own sloped banks cannot
+            mask the basin) is flagged PIT. The map label shows the <i>calculated depth</i>
+            (region floor vs. bordering ground). The Doppler guard is void below ground
+            level everywhere: multipath mirror ghosts carry convincing Doppler but live
+            below the surface, where nothing real moves — this keeps them from becoming
+            fake tracks.</li>
+      </ol>
+      <h3>Residual subtraction (3c)</h3>
+      <ol>
+        <li>From the same data the map learns a <b>static surface height</b> per cell —
+            clamped to the <i>top</i> for SLOPE/WALL cells, but to the <i>ground</i> for flat
+            and OBSTACLE cells, so a standing person is never absorbed into the surface.</li>
+        <li>An incoming point within <code>residual_margin_m</code> of that surface is
+            "explained by the map" and removed before clustering.</li>
+        <li><b>Doppler guard:</b> the point's radial velocity is compensated for the truck's
+            own motion (<code>v − v<sub>ego</sub>·r̂</code>). Anything still moving faster than
+            <code>residual_doppler_mps</code> always survives — a person walking right beside
+            a berm cannot be erased by the wall behind them.</li>
+        <li>Fail-open again: unknown cells, or any cell before its first snapshot, pass
+            everything.</li>
+      </ol>`,
+    why: `<p>Measured effect: clusters per window dropped from ~80 (mostly terrain fragments)
+      to 3–4 actual object candidates, and distant small objects stopped being starved out of
+      the point budget. The operator map (port 9002) is the 3b side of this same stage.</p>`,
+  },
+  {
+    short: "HDBSCAN on (x, y, z, radial velocity)", id: "clustering", step: "STEP 4", title: "Clustering — HDBSCAN", params: true,
+    algorithm: "Hierarchical Density-Based Spatial Clustering of Applications with Noise, "
+               + "over sliding time windows on standardized (x, y, z, radial velocity)",
+    io: "in → residual rows per window · out → clusters {centroid, mean velocity, snr, points, probability}",
+    what: `
+      <p>Surviving points are collected into windows of <code>window_s</code> seconds and
+      grouped into object candidates. The grouping problem is hard because the number of
+      objects is unknown, their point density varies hugely with range, and terrain remnants
+      must be allowed to stay "noise" instead of being forced into a cluster. That is
+      exactly the profile of <b>HDBSCAN</b>.</p>
+      <h3>How HDBSCAN works</h3>
+      <ol>
+        <li><b>Core distance.</b> For every point, the distance to its k-th nearest neighbour
+            (k = <code>min_samples</code>) is computed. Small core distance = dense
+            neighbourhood. This is a local density estimate.</li>
+        <li><b>Mutual reachability distance.</b> The distance between two points a, b is
+            redefined as <code>max(core(a), core(b), d(a,b))</code>. Sparse points are pushed
+            away from everything, so noise cannot act as a bridge between clusters.</li>
+        <li><b>Minimum spanning tree.</b> A tree connecting all points with minimum total
+            mutual-reachability weight is built, then edges are removed longest-first. This
+            sweep produces a <b>hierarchy</b>: every density level yields a clustering.</li>
+        <li><b>Condensation.</b> Branches that never hold at least
+            <code>min_cluster_size</code> points are not clusters — their points "fall out"
+            as noise. What remains is a small tree of candidate clusters.</li>
+        <li><b>Stability selection.</b> Each candidate is scored by how long it survives
+            across density levels (excess of mass). The most stable, non-overlapping set is
+            returned. Points in no stable cluster get label −1 (noise) and each clustered
+            point gets a membership <i>probability</i>, which the pipeline carries along.</li>
+      </ol>
+      <p>Unlike k-means there is no cluster count to guess; unlike DBSCAN there is no single
+      global radius — essential here, since a worker at 10 m is hundreds of points but at
+      60 m only a handful. The four features are standardized (zero mean, unit variance) so
+      metres and m/s are comparable; with <code>use_velocity</code> on, radial velocity acts
+      as a fourth dimension that cleanly splits a <i>moving</i> person from the static wall
+      they are brushing against.</p>
+      <p><code>cluster_selection_epsilon</code> merges clusters closer than a reachability
+      threshold — raise it if one object keeps splitting into several clusters.
+      <code>max_cluster_size</code> stops uniform leftover terrain from swallowing a whole
+      window into one mega-cluster, and <code>max_points</code> is a CPU guard that
+      subsamples a window before fitting (it only engages during map warm-up, when the
+      residual still passes a lot of terrain).</p>`,
+    why: `<p>Output clusters are the pipeline's "object candidate" currency: each carries a
+      centroid, mean radial velocity, SNR statistics, its raw points and HDBSCAN's membership
+      probability — everything the tracker and classifier need. Each cluster is also tagged
+      with <code>map_age_s</code> — how long the terrain map has known the ground it sits
+      on. Static clusters on terrain younger than ~3 s are the <b>approach-frontier
+      warm-up burst</b> (the residual fails open on unlearned ground); the viewer renders
+      them faint until they either firm up (real object) or get explained away.</p>`,
+  },
+  {
+    short: "GNN association + Kalman filter", id: "tracker", step: "STEP 5", title: "Object tracker — GNN + Kalman filter",
+    params: true,
+    algorithm: "Global-nearest-neighbour association, per-track constant-velocity Kalman "
+               + "filter, M-of-N confirmation, Doppler ghost gating",
+    io: "in → clusters per window · out → tracks {id, position, velocity, confirmed, coasting, ghost_suspect}",
+    what: `
+      <p>Clusters are instantaneous — they have no identity and no memory. The tracker turns
+      them into <b>persistent objects</b> with smoothed positions, velocities and IDs that
+      survive missed windows.</p>
+      <h3>How it works</h3>
+      <ol>
+        <li><b>Measurement gating.</b> Only object-like clusters become measurements:
+            at least <code>min_cluster_points</code> points, extent below
+            <code>max_extent_m</code> and density above <code>min_density_per_m2</code>.
+            (Measured: objects are ≤2 m at 6–73 pts/m²; terrain fragments are 17–36 m at
+            ~0.02 pts/m² — a huge separation.)</li>
+        <li><b>Prediction.</b> Each track carries state [x, y, z, vx, vy] and an uncertainty
+            (covariance). Between windows it is predicted forward with a constant-velocity
+            model; <code>accel_std_mps2</code> is the "process noise" — how much unmodelled
+            manoeuvring we allow. Higher follows turns faster but jitters more.</li>
+        <li><b>Association (GNN).</b> Each cluster is assigned to the nearest predicted track
+            within <code>merge_radius_m</code>; unassigned clusters start new tentative
+            tracks.</li>
+        <li><b>Kalman update.</b> The track blends prediction and measurement, weighted by
+            their uncertainties: trust the measurement by <code>meas_std_m</code>, trust the
+            prediction by the accumulated covariance. The result is the optimal (least
+            variance) estimate under these assumptions — smooth positions <i>and</i> a
+            velocity estimate that was never directly measured in x/y.</li>
+        <li><b>M-of-N confirmation.</b> A track is only CONFIRMED after
+            <code>confirm_hits</code> hits within the last <code>confirm_window</code>
+            updates — single-window clutter never becomes an object. A confirmed track
+            survives up to <code>max_misses</code> empty windows ("coasting") before it is
+            dropped.</li>
+        <li><b>Ghost gating.</b> A real object's measured radial velocity must agree with the
+            track's estimated motion; repeated disagreement beyond
+            <code>doppler_tolerance_mps</code> accumulates evidence and flags the track
+            <code>ghost_suspect</code> — multipath mirages move "wrong".</li>
+        <li><b>Micro-Doppler gait analysis.</b> Each track keeps its last ~8 s of raw
+            points. A rigid machine moves every reflector at one radial velocity; a
+            walking human's limbs swing, modulating per-point Doppler around the torso
+            line at the <i>limb cadence</i> (≈2× stride rate, 0.5–4 Hz). Per window the
+            deviation-from-torso series is Fourier-analysed; a strong cadence peak plus
+            sufficient Doppler spread sets <code>gait_confirmed</code> — a physical
+            "this is a person" signal no truck or rock can imitate. Needs ~1.5 s of
+            history; the shape classifier covers the gap.</li>
+      </ol>`,
+    why: `<p>The collision-avoidance consumer needs stable object identities and velocity
+      vectors (for time-to-collision), not raw per-second blobs. Confirmation and ghost
+      gating are what keep false alarms tolerable.</p>`,
+  },
+  {
+    short: "Boosted trees + per-track label fusion", id: "classifier", step: "STEP 5b", title: "Object classifier + label fusion",
+    params: true,
+    algorithm: "Gradient-boosted decision trees (HistGradientBoosting) per window "
+               + "+ exponentially-decayed per-track label fusion",
+    io: "in → clusters + tracks · out → per-track class labels (human / machine / rock / structure)",
+    what: `
+      <p>Knowing <i>that</i> something is there is not the same as knowing <i>what</i> it is:
+      a person demands a larger safety margin than a rock. Each non-noise cluster is
+      described by <b>14 features</b> — geometry (extent, height, point count), motion
+      (speed, velocity spread), signal (mean/max SNR, range-normalized gain) and context
+      (range) — and classified by a <b>gradient-boosted tree ensemble</b>.</p>
+      <h3>How it works</h3>
+      <ol>
+        <li><b>Boosted trees.</b> The model is hundreds of small decision trees trained in
+            sequence, each one correcting the errors of the sum of its predecessors
+            (gradient boosting). It natively handles different feature scales and missing
+            values, and outputs a calibrated-ish <i>probability per class</i> — not just a
+            label. It was trained offline (<code>train_classifier.py</code>) on ~15k
+            truth-labelled clusters recorded from the simulator, with grouped train/test
+            splits so the same object never appears on both sides.</li>
+        <li><b>Why per-window output is noisy.</b> A single 1 s snapshot of a static machine
+            fragment can look exactly like a rock. Honest per-window scores are weak
+            (machine F1 ≈ 0.2) — this is a property of the problem, not a bug.</li>
+        <li><b>Track label fusion.</b> A track sees the same object every window. The
+            aggregator keeps a score per label per track: each window all scores decay by
+            <code>decay</code>, then the class probabilities of the nearest classified
+            cluster (within <code>match_radius_m</code>) are added. The running argmax
+            becomes the track's label with its share as confidence. Evidence accumulates:
+            fused track labels reach 99%+ accuracy live, from the same weak windows.</li>
+      </ol>
+      <p><b>Significance (alarm policy).</b> Detection and alerting are different
+      decisions: everything stays tracked, but only <i>significant</i> tracks get
+      full-size markers and labels in the viewer. A track is significant when it
+      moves faster than <code>moving_speed_mps</code>, is gait-confirmed, or holds a
+      non-clutter/ghost label at <code>min_significant_confidence</code> or better for
+      <code>significant_windows</code> consecutive windows. Terrain fragments the
+      classifier already called clutter/ghost shrink to dim dots — sensitivity is
+      untouched, only the shouting stops.</p>
+      <p><code>decay</code> is the memory knob: 0.9 ≈ a ~10-window memory; lower lets labels
+      switch faster when an object is re-identified, higher resists flicker. A track's
+      micro-Doppler <b>gait confirmation</b> (STEP 5) feeds the same fusion: each
+      gait-confirmed window adds <code>gait_weight</code> to the human score — independent
+      physical evidence alongside the learned model. The ML model
+      itself (tree depth, learning rate, class weights) is tuned offline in
+      <code>train_classifier.py</code>, where it can be validated against held-out data.</p>
+      <p><b>PointNet++ backend &amp; hybrid.</b> Passing a <code>.pt</code> model to
+      <code>--classifier</code> swaps the trees for a compact <b>PointNet++</b> network
+      (<code>train_pointnet.py</code>) that consumes each cluster's raw points — (dx, dy,
+      dz, doppler, snr) per point, centered on the centroid — and learns shape, Doppler
+      structure and reflectivity jointly instead of through hand-crafted aggregates.
+      <code>--classifier hybrid</code> (the default) runs <i>both</i> and soft-votes
+      their probabilities per window — <code>pointnet_weight</code> × PointNet++ +
+      the rest × trees — combining the trees' clutter/ghost rejection with the
+      network's human recall. Both are trained on the same truth-labelled JSONL
+      (<code>collect_dataset.py</code> generates balanced campaigns from randomized
+      scenarios); the trees remain the always-available fallback.</p>`,
+    why: `<p>The viewer shows the fused label floating over each track ("HUMAN 99%"), and a
+      collision policy can treat humans, machines and rocks differently.</p>`,
+  },
+  {
+    short: "Contour-map viewer + dataset logger", id: "consumers", step: "STEP 6", title: "Consumers", params: false,
+    algorithm: "SSE broadcast to the contour-map viewer + optional truth-labelled dataset logger",
+    io: "in → clusters, tracks, terrain snapshots, raw points",
+    what: `
+      <p>Nothing here feeds back into perception. The <a href="/">viewer (9002)</a> renders
+      the stage outputs — raw layers, clusters, tracks, and the terrain contour map.
+      <code>--log-dataset</code> taps the same hooks and writes truth-labelled JSONL samples
+      (used to train the classifier). The cabin world on
+      <a href="http://localhost:9001/">9001</a> shows the simulator's ground truth for
+      comparison — deliberately kept separate from everything the radar inferred.</p>`,
+    why: `<p>Keeping consumers hook-based means any stage can be watched, logged or replaced
+      without touching the pipeline itself.</p>`,
+  },
+];
+
+// Arrows between flow nodes + side branches of the state diagram.
+const FLOW = [
+  ["radar", "TCP JSON frames @ 20 Hz"],
+  ["scheduler", "world rows [t, x, y, z, v, snr]"],
+  ["ground_filter", "physically plausible points"],
+  ["terrain_map", "map-unexplained points", "terrain snapshot → contour map (9002)"],
+  ["clustering", "object candidates per window"],
+  ["tracker", "confirmed tracks"],
+  ["classifier", "labelled tracks", "truth-labelled JSONL → --log-dataset"],
+  ["consumers", null],
+];
+
+const fc = document.getElementById("fc");
+const sectionsRoot = document.getElementById("sections");
+const status = document.getElementById("status");
+let current = null;  // latest GET /tuning payload
+
+function el(tag, cls, html) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (html !== undefined) node.innerHTML = html;
+  return node;
+}
+
+function renderFlow() {
+  fc.replaceChildren();
+  for (const [id, arrowLabel, branch] of FLOW) {
+    const info = SECTIONS.find(s => s.id === id);
+    const row = el("div", "fc-row");
+    const node = el("a", "fc-node");
+    node.href = "#sec-" + id;
+    node.innerHTML = `<span class="tag">${info.step}</span><b>${info.title}</b>` +
+                     `<small>${info.short}</small>`;
+    row.append(node);
+    if (branch) row.append(el("div", "fc-branch", "→ <b>branch</b><br>" + branch));
+    fc.append(row);
+    if (arrowLabel) fc.append(el("div", "fc-arrow", `<small>${arrowLabel}</small>▼`));
+  }
+}
+
+function paramsTable(key, stage) {
+  const wrap = el("div");
+  wrap.append(el("h3", "", "Tuning parameters — applied live where marked"));
+  const table = el("table");
+  for (const [name, spec] of Object.entries(stage.params)) {
+    const row = el("tr");
+    row.append(el("td", "name", `${name}<small>${spec.live ? "live" : "restart"}</small>`));
+    row.append(el("td", "help", spec.help));
+    const ctl = el("td", "ctl");
+    const input = document.createElement("input");
+    input.dataset.stage = key;
+    input.dataset.param = name;
+    if (spec.boolean) {
+      input.type = "checkbox";
+      input.checked = spec.value;
+      input.addEventListener("change", () => input.classList.add("changed"));
+    } else {
+      input.type = "number";
+      input.value = spec.value;
+      input.min = spec.min;
+      input.max = spec.max;
+      input.step = spec.integer ? 1 : "any";
+      input.addEventListener("input", () => input.classList.add("changed"));
+    }
+    ctl.append(input);
+    ctl.append(el("small", "", spec.boolean ? "on/off"
+      : `${spec.min} … ${spec.max} · default ${spec.default}`));
+    row.append(ctl);
+    table.append(row);
+  }
+  wrap.append(table);
+  const actions = el("div", "actions");
+  const apply = el("button", "", "Apply changes");
+  const reset = el("button", "", "Reset to defaults");
+  const result = el("span", "result");
+  apply.addEventListener("click", () => submit(key, wrap, result, false));
+  reset.addEventListener("click", () => submit(key, wrap, result, true));
+  actions.append(apply, reset, result);
+  wrap.append(actions);
+  return wrap;
+}
+
+function renderSections() {
+  sectionsRoot.replaceChildren();
+  for (const info of SECTIONS) {
+    const section = el("section", info.params ? "" : "passive");
+    section.id = "sec-" + info.id;
+    if (info.params) {
+      const stage = current && current.stages[info.id];
+      const attached = stage && stage.attached;
+      section.append(el("span", "badge " + (attached ? "on" : "off"),
+                        attached ? "ATTACHED" : "NOT RUNNING"));
+    }
+    section.append(el("div", "step-tag", info.step),
+                   el("h2", "", info.title),
+                   el("p", "algo", info.algorithm),
+                   el("div", "io", info.io),
+                   el("div", "", info.what),
+                   el("h3", "", "Why it matters"),
+                   el("div", "", info.why));
+    if (info.params && current && current.stages[info.id]) {
+      section.append(paramsTable(info.id, current.stages[info.id]));
+    } else if (info.params) {
+      section.append(el("p", "io", "Parameter values unavailable — start scheduler.py to tune live."));
+    }
+    sectionsRoot.append(section);
+  }
+}
+
+async function submit(key, scope, result, toDefaults) {
+  const changes = {};
+  for (const input of scope.querySelectorAll("input")) {
+    const name = input.dataset.param;
+    const spec = current.stages[key].params[name];
+    if (toDefaults) {
+      changes[name] = spec.default;
+    } else if (input.classList.contains("changed")) {
+      changes[name] = input.type === "checkbox" ? input.checked : Number(input.value);
+    }
+  }
+  if (!Object.keys(changes).length) {
+    result.textContent = "nothing changed";
+    result.className = "result";
+    return;
+  }
+  try {
+    const response = await fetch("/tuning", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ [key]: changes }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    const parts = [];
+    if (data.applied.length) parts.push(`applied live: ${data.applied.length}`);
+    if (data.restart_required.length) {
+      parts.push(`needs restart: ${data.restart_required.map(s => s.split(".")[1]).join(", ")}`);
+    }
+    // Refresh values without rebuilding the page (keeps the scroll position).
+    const fresh = await (await fetch("/tuning", { cache: "no-store" })).json();
+    current = fresh;
+    for (const input of scope.querySelectorAll("input")) {
+      const spec = fresh.stages[key].params[input.dataset.param];
+      if (input.type === "checkbox") input.checked = spec.value;
+      else input.value = spec.value;
+      input.classList.remove("changed");
+    }
+    result.textContent = parts.join(" · ") || "no-op";
+    result.className = "result ok";
+  } catch (error) {
+    result.textContent = error.message;
+    result.className = "result err";
+  }
+}
+
+async function load() {
+  try {
+    const response = await fetch("/tuning", { cache: "no-store" });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    current = await response.json();
+    status.textContent = "connected to the running pipeline — edits apply live";
+    status.className = "";
+  } catch (error) {
+    current = null;
+    status.textContent = `pipeline offline (${error.message}) — showing documentation only`;
+    status.className = "err";
+  }
+  renderFlow();
+  renderSections();
+}
+
+document.getElementById("reload").addEventListener("click", load);
+document.getElementById("save").addEventListener("click", async () => {
+  try {
+    const response = await fetch("/tuning-save", { method: "POST" });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    status.textContent = `saved to ${data.saved} — loaded automatically on next start`;
+    status.className = "";
+  } catch (error) {
+    status.textContent = `save failed: ${error.message}`;
+    status.className = "err";
+  }
+});
+document.getElementById("download").addEventListener("click", () => {
+  if (!current) return;
+  const values = {};
+  for (const [stage, info] of Object.entries(current.stages)) {
+    values[stage] = {};
+    for (const [name, spec] of Object.entries(info.params)) values[stage][name] = spec.value;
+  }
+  const blob = new Blob([JSON.stringify(values, null, 2)], { type: "application/json" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = "pipeline_tuning.json";
+  link.click();
+  URL.revokeObjectURL(link.href);
+});
+
+load();
+</script>
+</body>
+</html>

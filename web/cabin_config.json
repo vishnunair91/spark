@@ -1,0 +1,11 @@
+{
+  "_about": "Settings of the cabin page (web/app.js). Read when the page loads: change a value, then reload the page (Ctrl+F5). Delete a line to get its built-in default. Keys starting with _ are notes.",
+
+  "_path_lines": "The two lines on the road that show where the truck is heading. path_max_turn_deg: while steering, the lines follow the turn only this far round (smaller = they swing less to the side; 80 was the old value). Keep it equal to path_max_turn_deg in jarvis_config.json, which checks the same strip for hazards. path_smoothing_s: how slowly the lines follow a steering change (larger = calmer). path_opacity: where the Distance line opacity slider starts, 0 (hidden) to 1.",
+  "path_max_turn_deg": 45,
+  "path_smoothing_s": 0.2,
+  "path_opacity": 1.0,
+
+  "_joystick": "tilt_rate_deg_s: how fast both front radars tilt with the dashboard joystick (or R / F) fully pushed.",
+  "tilt_rate_deg_s": 20
+}

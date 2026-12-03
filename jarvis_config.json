@@ -1,0 +1,38 @@
+{
+  "_about": "Settings of JARVIS, the cabin voice assistant (scheduler.py --assistant). The file is re-read while the pipeline runs: a change takes effect within a few seconds, except the two whisper_* settings, which need a restart. Delete a line to get its built-in default. Keys starting with _ are notes.",
+
+  "_chat": "The chat model. It must already be installed in Ollama ('ollama list'); nothing is downloaded. llama3.2:3b is fast (about 0.5 s) but small; qwen3:14b reasons better but needs about 10 GB of free memory.",
+  "model": "llama3.2:3b",
+  "ollama_url": "http://127.0.0.1:11434",
+  "temperature": 0.1,
+  "max_tokens": 140,
+  "timeout_s": 12.0,
+  "think": false,
+  "keep_alive": "30m",
+
+  "_conversation": "name is also the wake word (\"Hey <name>\"). session_idle_s: hands-free conversations close after this many seconds without an exchange. answer_attempts: tries per question; every reply is fact-checked and a rejected one is sent back with the reason. focus: show the model only the facts a question is about (helps small models; try false with a large one).",
+  "name": "JARVIS",
+  "operator": "operator",
+  "answer_attempts": 3,
+  "history_turns": 4,
+  "focus": true,
+  "session_idle_s": 30.0,
+  "wake_words": ["hey", "hi", "hello", "ok", "okay"],
+  "bye_words": ["bye", "goodbye", "by", "buy"],
+  "name_sounds_like": ["jervis", "javis", "jarvus", "jarves", "travis", "garvis", "charvis"],
+
+  "_announcements": "greeting: JARVIS greets when it is switched on - once (per pipeline run), always (every switch-on) or never. announce: critical = only when the truck has to stop; warning / caution also announce hazards further away. hands_free_announce: what is said unprompted in Hey-Jarvis mode - none (it only answers; a STOP is not announced either), critical (a STOP still comes through) or all (as in JARVIS mode). announce_every_s: at most one announcement in this many seconds - when several things are due, the most serious and nearest is the one said; only something more serious than the last announcement is not kept waiting. danger_zone_m: how far along the truck's path is checked (the cabin HUD draws 40 m). path_max_turn_deg: while steering, the path is checked only this far round the turn (keep it equal to path_max_turn_deg in web/cabin_config.json, which draws the lines). event_timeout_s: how long the model gets to word a STOP before the alert is built from the radar data instead. alert_lead_s: time allowed for wording and speaking a STOP - the truck keeps moving meanwhile, so a larger value makes the STOP come earlier (further from the hazard). alert_margin_m: spare distance in front of the hazard. A STOP comes when the hazard is nearer than: distance driven during alert_lead_s + reaction and braking distance + alert_margin_m (while speeding up, the speed the truck will have reached is used).",
+  "greeting": "once",
+  "announce": "critical",
+  "hands_free_announce": "none",
+  "announce_every_s": 5.0,
+  "event_timeout_s": 2.0,
+  "danger_zone_m": 40.0,
+  "path_max_turn_deg": 45.0,
+  "alert_lead_s": 2.0,
+  "alert_margin_m": 6.0,
+
+  "_speech": "Speech recognition (restart needed). whisper_device: auto, cpu or cuda.",
+  "whisper_model": "small.en",
+  "whisper_device": "auto"
+}

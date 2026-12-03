@@ -1,0 +1,6 @@
+hdbscan
+numpy==2.3.5
+openai-whisper
+orjson==3.11.4
+scikit-learn
+scipy
