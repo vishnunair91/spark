@@ -5,9 +5,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$runtime = Join-Path $PSScriptRoot '.runtime\python\python.exe'
-if (Test-Path $runtime) {
-    $python = $runtime
+$venv = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
+if (Test-Path $venv) {
+    $python = $venv
 } elseif (Get-Command py -ErrorAction SilentlyContinue) {
     $python = 'py'
 } elseif (Get-Command python -ErrorAction SilentlyContinue) {

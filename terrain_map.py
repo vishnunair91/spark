@@ -9,7 +9,8 @@ edges - accumulated per grid cell over the whole drive.
   output : every publish_interval_s of stream time, a snapshot:
            {"cell_m": float, "cells": [[x_center, y_center, ground_z, category], ...]}
            category: 1 DRIVABLE, 2 SLOPE, 3 WALL, 4 EDGE (bench drop-off),
-                     5 OBSTACLE (compact wall island - e.g. a parked machine)
+                     5 OBSTACLE (something standing on the terrain - e.g. a
+                     parked machine), 6 PIT
 
 residual() additionally subtracts the learned static surface from a point
 batch: returns only the rows the map cannot explain (above the local surface
@@ -17,8 +18,12 @@ or in unmapped cells), so downstream clustering sees objects instead of
 terrain. Flat cells (drivable/edge) filter against their *ground*, so a
 person standing still on the road is never absorbed into the map; steep
 cells (slope/wall) filter against their *top*, suppressing bench faces and
-berms entirely. Fail-open: before the first snapshot, and in cells with too
-few observations, every point passes through.
+berms entirely. An OBSTACLE no larger than a machine filters against the
+ground it stands on, so a parked machine keeps flowing to clustering and the
+classifier; a larger one (a building, a stockpile) is filtered cell by cell
+like the terrain it would otherwise be.
+Fail-open: before the first snapshot, and in cells with too few observations,
+every point passes through.
 
 Cells with too few observations are omitted (unknown). Below-ground multipath
 ghosts are expected to be removed upstream by the ground filter; above-ground
@@ -33,6 +38,17 @@ import numpy as np
 LOG = logging.getLogger("terrain_map")
 
 UNKNOWN, DRIVABLE, SLOPE, WALL, EDGE, OBSTACLE, PIT = 0, 1, 2, 3, 4, 5, 6
+_CHAIN_CELLS = 8  # a WALL chain longer than this is searched for machines parked against it
+_GROUND_CELLS = 6  # level cells in a row that make flat ground rather than the top of an object
+_STOOD_S = 3.0  # an object seen standing free this long is remembered as one
+_MACHINE_CELLS = (3, 4)  # the footprint a haul truck can cover, in cells: short side, long side
+_RING = [(di, dj) for di in (-1, 0, 1) for dj in (-1, 0, 1) if di or dj]
+_REACH = [(di, dj) for di in range(-2, 3) for dj in range(-2, 3) if di or dj]
+
+
+def _between(di, dj):
+    """The cells crossed on the way to a cell two steps away."""
+    return {(int(di / 2), int(dj / 2)), (di - int(di / 2), dj - int(dj / 2))}
 
 
 class _HeightWindow:
@@ -82,7 +98,7 @@ class TerrainMap:
     def __init__(self, cell_m=4.0, min_samples=20, publish_interval_s=1.0,
                  wall_height_m=2.0, slope_deg=15.0, wall_slope_deg=40.0,
                  edge_drop_m=3.0, per_cell_cap=600, residual_margin_m=0.5,
-                 flat_span_m=1.0, obstacle_max_cells=8, residual_doppler_mps=0.6,
+                 flat_span_m=1.0, obstacle_max_cells=20, residual_doppler_mps=0.6,
                  obstacle_rise_m=1.5, learn_cap_per_batch=64, learn_interval_s=0.1,
                  pit_min_depth_m=1.0, pit_min_neighbors=3, obstacle_snr_ratio=1.8,
                  obstacle_min_samples=150):
@@ -122,6 +138,7 @@ class TerrainMap:
         self._surface = {}  # (i, j) -> z threshold above which a point is "unexplained"
         self._learned = {}  # (i, j) -> time of last bucket extend
         self._first_seen = {}  # (i, j) -> time the cell was first observed
+        self._objects = {}  # (i, j) -> (patch id, top, since when) of the cells of free-standing objects
         self._last_publish = None
         self.residual_kept = 0
         self.residual_dropped = 0
@@ -138,6 +155,7 @@ class TerrainMap:
         self._guard_floor.clear()
         self._learned.clear()
         self._first_seen.clear()
+        self._objects.clear()
         self._last_publish = None
 
     def observe(self, rows):
@@ -222,6 +240,7 @@ class TerrainMap:
         cells = []
         surface = {}
         categories = {}
+        tall = {}  # cell -> top, for cells that stand out above the ground next to them
         for (i, j), (ground, top) in stats.items():
             max_rise = 0.0
             max_drop = 0.0
@@ -253,12 +272,18 @@ class TerrainMap:
             else:
                 category = DRIVABLE
             categories[(i, j)] = category
+            if span + max_drop >= self.obstacle_rise:
+                tall[(i, j)] = top
 
-        # Compact WALL islands sitting in well-observed flat ground are objects
-        # (parked machines, boulders), not terrain: reclassify as OBSTACLE.
-        # Berms and bench faces form long connected chains and stay WALL - and
-        # so do fragments bordered by slope or unknown cells, which are far
-        # more likely partially observed pit-wall terrain than real objects.
+        now = self._last_publish
+        if now is None:  # snapshot() called directly
+            now = max(self._learned.values(), default=0.0)
+        obstacle_base = self._find_objects(stats, categories, tall, now)
+
+        # A metal machine PARKED AGAINST a wall or berm merges into its long
+        # WALL chain and is not found as a free-standing object above.
+        # Reflectivity splits it out: metal returns far more energy per cell
+        # than rock.
         walls = {cell for cell, category in categories.items() if category == WALL}
         well_observed = lambda cell: len(self._cells[cell]) >= self.obstacle_min_samples
         visited = set()
@@ -281,10 +306,7 @@ class TerrainMap:
                         if neighbor in walls and neighbor not in visited:
                             visited.add(neighbor)
                             stack.append(neighbor)
-            if len(component) > self.obstacle_max_cells:
-                # Too large to be one machine, but a metal machine PARKED
-                # AGAINST the wall merges into such chains. Reflectivity splits
-                # them: metal returns far more energy per cell than rock.
+            if len(component) > _CHAIN_CELLS:
                 # Preferred evidence is RCS (range-compensated by the sensor):
                 # cells well above the chain's median cross-section are
                 # machines. Without RCS the raw strength is used instead, but
@@ -317,30 +339,6 @@ class TerrainMap:
                         if (median_snr > 0 and mean >= self.obstacle_snr_ratio * median_snr
                                 and well_observed(cell)):
                             categories[cell] = OBSTACLE
-                continue
-            drivable_border = 0
-            other_border = 0
-            border_grounds = []
-            members = set(component)
-            for cell in component:
-                for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                    neighbor = (cell[0] + di, cell[1] + dj)
-                    if neighbor in members:
-                        continue
-                    if categories.get(neighbor) == DRIVABLE:
-                        drivable_border += 1
-                        border_grounds.append(stats[neighbor][0])
-                    else:  # slope, edge, foreign wall or unknown
-                        other_border += 1
-            if drivable_border <= other_border:
-                continue
-            # A machine rises above ALL surrounding ground; a bench-face cell
-            # between two flat terraces tops out level with the upper terrace.
-            island_top = max(stats[cell][1] for cell in component)
-            if (island_top > max(border_grounds) + self.obstacle_rise
-                    and all(well_observed(cell) for cell in component)):
-                for cell in component:
-                    categories[cell] = OBSTACLE
 
         # ---- PIT (pothole) detection ------------------------------------------
         # A pit is a compact basin: lower than the surrounding observed ground
@@ -401,10 +399,14 @@ class TerrainMap:
         for (i, j), (ground, top) in stats.items():
             category = categories[(i, j)]
             # Residual threshold: steep terrain clamps against its top so wall/
-            # bench faces vanish from the residual; flat cells, PIT floors and
-            # OBSTACLE islands clamp against their ground so stationary objects
-            # standing on them are never learned away into the map.
-            surface[(i, j)] = top if category in (SLOPE, WALL) else ground
+            # bench faces vanish from the residual; flat cells and PIT floors
+            # clamp against their ground, and what stands on the terrain and is
+            # no larger than a machine against the ground it stands on, so
+            # stationary objects are never learned away into the map.
+            if (i, j) in obstacle_base:  # something standing on the terrain
+                ground, surface[(i, j)] = obstacle_base[(i, j)]
+            else:
+                surface[(i, j)] = top if category in (SLOPE, WALL) else ground
             # The Doppler guard is void below this height: nothing real moves
             # below the ground surface, but multipath mirror ghosts (with
             # convincing Doppler) live exactly there.
@@ -423,6 +425,189 @@ class TerrainMap:
         # age_s and seen_s are PARALLEL lists (same order as cells): existing
         # consumers that unpack 4-element cell rows keep working untouched.
         return {"cell_m": self.cell_m, "cells": cells, "age_s": ages, "seen_s": seen}
+
+    def _find_objects(self, stats, categories, tall, now):
+        """Find what stands on the terrain; relabel its cells OBSTACLE.
+
+        An object - a parked machine, a container, a boulder - is a compact
+        patch of cells that stands above the ground around it. Often the radar
+        sees no ground at all inside such a cell (the object hides it), so the
+        cell's own "ground" lies somewhere on the object and its class comes
+        out as slope or edge. The ground the object stands on is therefore
+        taken from the cells around the patch.
+
+        tall: cell -> top of every cell that stands out above the ground next
+        to it. Returns {cell: (height of the ground the object stands on,
+        height above which its echoes go on to clustering)}."""
+        base = {}
+        # A cell that tops out level with flat ground next to it is the lip of
+        # that ground (the rim of a bench, the shoulder of a cut), not the top
+        # of something standing there - and neither is the cell beside it
+        # that is level with that lip.
+        level = self.flat_span / 2
+        # ...unless it has been standing free for a while already, before the
+        # ground beside it was mapped. (A while: terrain that comes into view
+        # piece by piece must not be remembered as the piece seen first.)
+        stood = {cell for cell, (mark, top, since) in self._objects.items()
+                 if cell in tall and abs(tall[cell] - top) <= level and now - since >= _STOOD_S}
+        lips = set()
+        wide = {}  # flat cell -> does level ground carry on from it over several cells?
+        for cell in tall:
+            for di, dj in _RING:
+                flat = (cell[0] + di, cell[1] + dj)
+                if flat not in stats or flat in tall or cell in lips or cell in stood:
+                    continue
+                reference = stats[flat][1]
+                if abs(tall[cell] - reference) > level:
+                    continue
+                if flat not in wide:
+                    # The flat top of a pile or a roof is a cell or two; a
+                    # bench or a road carries on.
+                    region, stack = {flat}, [flat]
+                    while stack and len(region) < _GROUND_CELLS:
+                        current = stack.pop()
+                        for mi, mj in _RING:
+                            other = (current[0] + mi, current[1] + mj)
+                            if (other in stats and other not in tall and other not in region
+                                    and abs(stats[other][1] - reference) <= level):
+                                region.add(other)
+                                stack.append(other)
+                    wide[flat] = len(region) >= _GROUND_CELLS
+                if not wide[flat]:
+                    continue
+                stack = [cell]
+                while stack:
+                    current = stack.pop()
+                    if current in lips:
+                        continue
+                    lips.add(current)
+                    for mi, mj in _RING:
+                        other = (current[0] + mi, current[1] + mj)
+                        if (other in tall and other not in lips and other not in stood
+                                and abs(tall[other] - reference) <= level):
+                            stack.append(other)
+        for cell in lips:
+            del tall[cell]
+
+        def ground_around(patch, members, share):
+            """The ground a patch stands on, or None when it does not stand
+            free. An object ENDS: what is seen around it lies clearly below
+            its top. A piece of a bench face tops out level with the terrace
+            behind it; a patch with hardly anything seen around it is more
+            likely a partly observed pit wall. Flat ground is taken halfway
+            between its ground and its top, which cancels the height noise of
+            far ground; a tall cell by its top. Another object standing next
+            to this one says nothing about the ground. share: how much of
+            what is seen around the patch has to lie below it."""
+            peak = max(tall[cell] for cell in patch)
+            low = peak - self.obstacle_rise
+            around = {}
+            for i, j in patch:
+                for di, dj in _RING:
+                    neighbor = (i + di, j + dj)
+                    if (neighbor not in members and neighbor in stats
+                            and categories[neighbor] != OBSTACLE):
+                        ground, top = stats[neighbor]
+                        around[neighbor] = (ground, top if neighbor in tall else (ground + top) / 2)
+            below = [ground for ground, height in around.values() if height <= low]
+            if len(below) < 3 or len(below) < share * len(around):
+                return None
+            # A cell as high as the patch that the patch closes in is the
+            # middle of the object's flat top.
+            inside = True
+            while inside:
+                inside = [cell for cell, (ground, height) in around.items()
+                          if height > low and cell not in members
+                          and sum((cell[0] + di, cell[1] + dj) in members
+                                  for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1))) >= 3]
+                members.update(inside)
+                patch.extend(inside)
+            level = float(np.median([height for ground, height in around.values() if height <= low]))
+            return float(np.median(below)), level
+
+        def accept(patch, stands_on, level):
+            # Only what is no larger than a machine is judged against the
+            # ground it stands on, and so goes on whole to be clustered and
+            # classified. A building or a stockpile is an obstacle on the map;
+            # as a cloud of points it is so large that it breaks up differently
+            # in every window, so its cells are filtered as they were before:
+            # never more is removed than without the obstacle.
+            sides = sorted(1 + max(cell[axis] for cell in patch) - min(cell[axis] for cell in patch)
+                           for axis in (0, 1))
+            whole = sides[0] <= _MACHINE_CELLS[0] and sides[1] <= _MACHINE_CELLS[1]
+            for cell in patch:
+                ground, top = stats[cell]
+                stands = min(ground, stands_on)
+                base[cell] = (stands, stands if whole
+                              else top if categories[cell] in (SLOPE, WALL) else ground)
+                # What is lower than a wall - a person standing still, a stack
+                # of pipes - is no hazard cell on the map, also when it stands
+                # right beside something taller.
+                if top - level >= self.wall_height:
+                    categories[cell] = OBSTACLE
+                    objects[cell] = (patch[0], top,
+                                     self._objects[cell][2] if cell in self._objects else now)
+
+        objects = {}
+        visited = set()
+        # Highest first: a patch is grown around its highest cell and takes in
+        # the tall cells next to it whose tops reach nearly as high - that
+        # keeps a 7 m truck apart from the 3 m berm it is parked behind - and
+        # the cells that carry on level from there, so that a berm running
+        # down a graded road stays one long berm.
+        for start in sorted(tall, key=tall.get, reverse=True):
+            if start in visited:
+                continue
+            floor = tall[start] - self.obstacle_rise
+            visited.add(start)
+            stack = [start]
+            patch = []
+            while stack:
+                current = stack.pop()
+                patch.append(current)
+                for di, dj in _REACH:
+                    neighbor = (current[0] + di, current[1] + dj)
+                    if neighbor not in tall or neighbor in visited:
+                        continue
+                    if tall[neighbor] < floor and abs(tall[neighbor] - tall[current]) > level:
+                        continue
+                    # One step further only across a cell the radar has not
+                    # seen: a berm with a gap in its coverage stays one berm.
+                    if (abs(di) == 2 or abs(dj) == 2) and any(
+                            (current[0] + mi, current[1] + mj) in stats
+                            for mi, mj in _between(di, dj)):
+                        continue
+                    visited.add(neighbor)
+                    stack.append(neighbor)
+            # Compact: about as wide as it is long. Berms and bench faces are
+            # long chains, a hillside is large.
+            length = 1 + max(max(c[0] for c in patch) - min(c[0] for c in patch),
+                             max(c[1] for c in patch) - min(c[1] for c in patch))
+            if len(patch) > self.obstacle_max_cells or 4 * len(patch) < length * length:
+                continue
+            # Thinly sampled distant ground throws up small tall patches too.
+            if np.median([len(self._cells[cell]) for cell in patch]) < self.obstacle_min_samples:
+                continue
+            found = ground_around(patch, set(patch), 0.75)
+            if found is not None:
+                accept(patch, *found)
+        # What has been standing free still does, as long as it has not changed
+        # and most of what is seen around it still lies below it: terrain
+        # mapped later beside an object - the face it is parked at, a bench rim
+        # level with its roof - must not swallow it again.
+        known = {}
+        for cell, (mark, top, since) in self._objects.items():
+            known.setdefault(mark, []).append(cell)
+        for cells in sorted(known.values(), reverse=True,
+                            key=lambda cells: max(self._objects[cell][1] for cell in cells)):
+            patch = [cell for cell in cells if cell in stood and categories[cell] != OBSTACLE]
+            if 2 * len(patch) < len(cells):
+                continue
+            found = ground_around(patch, set(patch), 0.5)
+            if found is not None:
+                accept(patch, *found)
+        self._objects = objects
+        return base
 
     def residual(self, rows, radar_position=None, radar_velocity=None):
         """Subtract the learned static surface from a point batch.

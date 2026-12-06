@@ -86,6 +86,8 @@ class _ViewerHandler(BaseHTTPRequestHandler):
     #   POST /voice/settings                                 body: {"hands_free": bool}
     #   POST /voice/context        body: {"fog": bool, "night": bool, "site": str, "radars": [...]}
     #   POST /voice/hello          the cab switched the assistant on: it greets
+    #   GET  /voice/config         the announcement settings, as pipeline.html shows them
+    #   POST /voice/config         body: {setting: value}; applied at once, written to the settings file
     def do_OPTIONS(self):
         if not self.path.startswith("/voice/"):
             self.send_error(404)
@@ -112,6 +114,10 @@ class _ViewerHandler(BaseHTTPRequestHandler):
                     after=int(params.get("after", 0)), boot=params.get("boot"),
                     revision=None if revision is None else int(revision),
                     wait_s=min(25.0, max(0.0, float(params.get("wait", 0))))), True)
+            elif body is None and route == "/voice/config":
+                self._respond_json(200, assistant.describe_settings(), True)
+            elif body is not None and route == "/voice/config":
+                self._respond_json(200, assistant.update_settings(json.loads(body)), True)
             elif body is not None and route == "/voice/audio":
                 status, reply = assistant.push_audio(
                     params["session"], int(params["seq"]), body,

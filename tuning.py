@@ -120,17 +120,21 @@ SCHEMA = {
             "flat_span_m": _num(1.0, 0.1, 5.0, "Max vertical span for the flat-lip rule: "
                                 "EDGE requires locally flat ground (kills speckle).",
                                 attr="flat_span"),
-            "obstacle_max_cells": _num(8, 1, 64, "Largest 8-connected WALL island promoted "
-                                       "to OBSTACLE (parked machine vs. pit wall).",
+            "obstacle_max_cells": _num(20, 1, 64, "Largest patch of tall cells that can be "
+                                       "one OBSTACLE (a parked machine, a building, a "
+                                       "row of containers). Anything larger is terrain.",
                                        integer=True),
             "obstacle_rise_m": _num(1.5, 0.3, 10.0, "How far an OBSTACLE must rise above "
-                                    "every bordering ground cell.", attr="obstacle_rise"),
-            "obstacle_min_samples": _num(150, 1, 4096, "Stored heights a WALL cell needs "
-                                         "before it may become an OBSTACLE. Thinly sampled "
-                                         "distant ground produces 1-2 cell wall fragments; "
-                                         "real machines collect hundreds of returns per "
-                                         "cell within a second. Below this the cell stays "
-                                         "a WALL hazard.", integer=True),
+                                    "what is seen around it. Cells whose tops lie within "
+                                    "this of the highest one form one patch.",
+                                    attr="obstacle_rise"),
+            "obstacle_min_samples": _num(150, 1, 4096, "Stored heights the cells of a "
+                                         "patch need (their median) before it may become "
+                                         "an OBSTACLE. Thinly sampled distant ground "
+                                         "produces 1-2 cell wall fragments; real machines "
+                                         "collect hundreds of returns per cell within a "
+                                         "second. Below this the cells stay a WALL "
+                                         "hazard.", integer=True),
             "residual_margin_m": _num(0.5, 0.05, 3.0, "Height above the learned static "
                                       "surface a point must exceed to survive residual "
                                       "subtraction. Lower keeps more (small objects, more "

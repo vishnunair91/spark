@@ -208,8 +208,8 @@ if __name__ == "__main__":
                         help="JARVIS settings file (default jarvis_config.json beside this "
                              "script; re-read while running)")
     parser.add_argument("--whisper-model", default=None, metavar="NAME",
-                        help="Override the Whisper model of the settings file (turbo is "
-                             "downloaded once into models/whisper, about 1.5 GB)")
+                        help="Override the Whisper model of the settings file (tiny.en, base.en, "
+                             "small.en, turbo ...; fetched once into models/whisper if missing)")
     parser.add_argument("--whisper-device", default=None, choices=("auto", "cpu", "cuda"),
                         help="Override where Whisper runs (auto: GPU when the installed "
                              "torch supports it, otherwise CPU)")
@@ -282,7 +282,8 @@ if __name__ == "__main__":
             vehicle=radar_situation.Vehicle(
                 max_speed_mps=rs.TRUCK_SPEED_MPS, accel_mps2=rs.TRUCK_ACCEL_MPS2,
                 brake_mps2=rs.TRUCK_BRAKE_MPS2, min_turn_radius_m=rs.TRUCK_MIN_TURN_RADIUS_M,
-                lateral_accel_mps2=rs.TRUCK_LATERAL_ACCEL_MPS2),
+                top_speed_turn_radius_m=rs.turn_radius(rs.TRUCK_SPEED_MPS),
+                turns_on_the_spot=rs.TRUCK_PIVOT_DEG_S > 0),
             whisper_root=str(pathlib.Path(__file__).resolve().parent / "models" / "whisper"))
         scheduler_instance.on_mount = assistant.update_mount    # unhook: None
         visualizer.voice_assistant = assistant.start()

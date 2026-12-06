@@ -40,13 +40,15 @@ class Vehicle:
     including a radar the operator re-aims. The defaults apply until the first
     frames arrive, and for a single-radar setup that cannot give a size."""
 
-    def __init__(self, max_speed_mps=7.0, accel_mps2=1.0, brake_mps2=2.5, min_turn_radius_m=12.0,
-                 lateral_accel_mps2=2.0, front_m=3.5, rear_m=6.0, half_width_m=2.6, reaction_s=1.5):
+    def __init__(self, max_speed_mps=7.0, accel_mps2=1.0, brake_mps2=2.5, min_turn_radius_m=8.0,
+                 top_speed_turn_radius_m=33.0, turns_on_the_spot=True,
+                 front_m=3.5, rear_m=6.0, half_width_m=2.6, reaction_s=1.5):
         self.max_speed_mps = max_speed_mps
         self.accel_mps2 = accel_mps2
         self.brake_mps2 = brake_mps2
-        self.min_turn_radius_m = min_turn_radius_m    # full steering lock, at low speed
-        self.lateral_accel_mps2 = lateral_accel_mps2  # side force that widens the turn at speed
+        self.min_turn_radius_m = min_turn_radius_m              # tightest arc, at creeping pace
+        self.top_speed_turn_radius_m = top_speed_turn_radius_m  # tightest arc at top speed
+        self.turns_on_the_spot = turns_on_the_spot              # standing, it can swing round slowly
         self.front_m = front_m            # cab reference point to the front bumper
         self.rear_m = rear_m              # cab reference point to the tail
         self.half_width_m = half_width_m
@@ -171,10 +173,11 @@ class ViewBuilder:
     def __init__(self, vehicle=None, path_start_m=5.0, path_reach_m=40.0, path_samples=40,
                  max_curvature=0.15, path_max_turn_deg=45.0, min_confidence=0.5, firm_confidence=0.6,
                  mover_speed_mps=0.7, terrain_range_m=60.0, unmapped_gap_m=6.0,
-                 drop_min_m=1.5, drop_grade=0.5):
+                 drop_min_m=1.5, drop_grade=0.5, side_scan_m=16.0, edge_margin_m=1.0):
         self.vehicle = vehicle or Vehicle()
         self.drop_min_m = drop_min_m          # a fall in the mapped ground of at least this much,
         self.drop_grade = drop_grade          # and at least this steep, is a drop-off edge
+        self.edge_margin_m = edge_margin_m    # the ground falling this close outside the truck's side is on its path
         self.path_start_m = path_start_m
         self.path_reach_m = path_reach_m      # the danger zone: how far along the path is checked
         self.path_samples = path_samples
@@ -188,6 +191,10 @@ class ViewBuilder:
         self.mover_speed_mps = mover_speed_mps
         self.terrain_range_m = terrain_range_m
         self.unmapped_gap_m = unmapped_gap_m  # corridor length without any cell = map ends
+        self.side_scan_m = side_scan_m        # how far out from each flank the ground is checked for a drop-off
+        self.side_step_m = 1.0                # spacing of that check
+        self.room_scan_m = 20.0               # how far to each side the room to manoeuvre is measured
+        self.pass_margin_m = 0.5              # spare room wanted at each side of the truck in a gap
         self.reset()
 
     def reset(self):
@@ -292,6 +299,28 @@ class ViewBuilder:
         if moving:
             curvature = max(-self.max_curvature, min(self.max_curvature, yaw_rate / speed))
 
+        def hazard_kind(px, py, level):
+            """What the map calls the cell there, as it matters to a truck
+            coming from ground at `level`. The map's "drop-off edge" is a flat
+            cell well above a neighbour: the lip of a bench, but just as well
+            the flat top of a raised block seen from below - a wall to the
+            truck, not a fall. And what it calls a "wall" is anything steep:
+            a berm standing on the truck's level, but just as well the face
+            going DOWN from a rim - that one is the drop itself ("face")."""
+            kind = terrain.hazard_at(px, py)
+            if kind in ("drop-off edge", "wall") and level is not None:
+                ground = terrain.ground_at(px, py)
+                if kind == "drop-off edge" and ground is not None and ground - level >= self.drop_min_m:
+                    return "wall"
+                if kind == "wall" and ground is not None and level - ground >= self.drop_min_m:
+                    return "face"
+            return kind
+
+        def rolled_to(level, ground):
+            """The level the truck can have rolled to: it follows the ground,
+            but not up a step no truck climbs (a bank, a raised block)."""
+            return ground if level is None or ground - level < self.drop_min_m else level
+
         def scan(direction, curvature):
             side = "behind" if direction < 0 else "ahead"
             reach = min(self.path_reach_m, max(
@@ -303,8 +332,7 @@ class ViewBuilder:
                      "mapped_m": None, "grade": None}
             if not map_live:
                 return found
-            samples = []
-            for index in range(self.path_samples):
+            def sample(index):
                 distance = self.path_start_m + index * step
                 along = direction * distance
                 heading = yaw + curvature * along
@@ -313,47 +341,126 @@ class ViewBuilder:
                 else:
                     x = x0 + (math.sin(heading) - sin_yaw) / curvature
                     y = y0 + (cos_yaw - math.cos(heading)) / curvature
-                samples.append((distance, x, y, -math.sin(heading), math.cos(heading)))
+                return distance, x, y, -math.sin(heading), math.cos(heading)
+
+            samples = [sample(index) for index in range(self.path_samples)]
             hazards = []
             if terrain is not None:
                 # Every kind of terrain hazard in the corridor, at its first cell.
-                kinds, heights, upper = set(), [], None
-                for distance, x, y, nx, ny in samples:
-                    across = [(x + lateral * half_width * nx, y + lateral * half_width * ny)
-                              for lateral in (-1, 0, 1)]
-                    for point in across:
-                        kind = terrain.hazard_at(*point)
-                        if kind and kind not in kinds:
-                            kinds.add(kind)
-                            hazards.append({"kind": kind, "distance_m": max(0, round(distance - end)),
-                                            "where": side, "source": "map", "firm": True})
-                    # Walls and obstacles stand above the ground around them:
-                    # stepping down from one is not a drop-off.
-                    grounds = [ground for point, ground in
-                               ((point, terrain.ground_at(*point, settled=True)) for point in across)
-                               if ground is not None
-                               and terrain.hazard_at(*point) not in ("wall", "obstacle")]
+                kinds, heights, level = set(), [], None
+                # A cell the map calls an edge is the LIP: flat ground at the
+                # truck's level with a fall next to it - and that fall may just
+                # as well lie beside the path, as along a haul road that runs
+                # down the side of a pit. A lip is no drop-off on the path by
+                # itself. The drop-off is where the ground under the truck
+                # really falls, so lines along its path are followed each on
+                # its own - a face going down, lower ground, or mapped ground
+                # that ends on a lip: its left side, centre and right side,
+                # and one more just outside each side (edge_margin_m). A side
+                # that runs along the very rim of a lip is as good as over it:
+                # the cells are metres wide, and of ground that falls away the
+                # radar sees only the top.
+                reach_out = half_width + self.edge_margin_m
+                laterals = (-reach_out, -half_width, 0.0, half_width, reach_out)
+                lines = [{"high": None, "gap": None, "cell": None, "from": 0.0, "outside": abs(lateral) > half_width}
+                         for lateral in laterals]
+
+                def name(kind, distance):
+                    if kind not in kinds:
+                        kinds.add(kind)
+                        hazards.append({"kind": kind, "distance_m": max(0, round(distance - end)),
+                                        "where": side, "source": "map", "firm": True})
+
+                def drop(high, distance):
+                    """A drop-off on the path; the nearest one counts. After a
+                    lip it is counted from the near side of that lip cell: the
+                    radar sees only the top of ground that falls away, so the
+                    fall may begin anywhere within it. Otherwise from
+                    `distance` (metres from the cab)."""
+                    if high is not None and high["lip"]:
+                        distance = high["from"]
+                    if distance > reach + 1e-6:
+                        return  # beyond the checked stretch: not yet
+                    name("drop-off edge", distance)
+                    known = next(hazard for hazard in hazards if hazard["kind"] == "drop-off edge")
+                    known["distance_m"] = min(known["distance_m"], max(0, round(distance - end)))
+
+                # Whether the ground falls beyond a lip near the end of the
+                # checked stretch shows only past that end: the lines are
+                # followed that much further (not round a turn, though - that
+                # is ground the truck is not going to). Nothing out there is
+                # named; it only settles what a lip within the stretch is.
+                further = ([sample(self.path_samples + index) for index in
+                            range(math.ceil((self.unmapped_gap_m + terrain.cell_m) / step))]
+                           if reach >= self.path_reach_m else [])
+                for distance, x, y, nx, ny in samples + further:
+                    inside = distance <= reach + 1e-6
+                    across = [(x + lateral * nx, y + lateral * ny) for lateral in laterals]
+                    found_here = [hazard_kind(*point, level) for point in across]
+                    grounds = []
+                    for line, point, kind in zip(lines, across, found_here):
+                        cell = (math.floor(point[0] / terrain.cell_m), math.floor(point[1] / terrain.cell_m))
+                        if cell != line["cell"]:
+                            line["cell"], line["from"] = cell, distance
+                        high = line["high"]  # this line's last ground: where, how high, a lip?
+                        within = inside and not line["outside"]  # under the truck's own width, in the checked stretch
+                        if kind in ("wall", "obstacle"):
+                            # They stand above the ground around them:
+                            # stepping down from one is not a drop-off.
+                            if within:
+                                name(kind, distance)
+                            line["gap"] = None
+                            continue
+                        ground = terrain.ground_at(*point, settled=True)
+                        if ground is None:
+                            if terrain.is_mapped(*point):
+                                line["gap"] = None  # a cell the map is still settling
+                            elif high is not None and high["lip"]:
+                                # No returns from beyond a lip: the face below
+                                # it lies in the radar's shadow.
+                                line["gap"] = distance if line["gap"] is None else line["gap"]
+                                if distance - line["gap"] >= self.unmapped_gap_m:
+                                    drop(high, distance)
+                            continue
+                        line["gap"] = None
+                        if within:
+                            grounds.append(ground)
+                        if kind == "pit":
+                            if within:
+                                name(kind, distance)  # a pit says so itself
+                            continue                  # (and is no level to follow)
+                        if kind == "face":
+                            drop(high, distance)  # the face going down: the ground has gone by here
+                        elif high is not None:
+                            # The mapped ground itself falling away: the radar
+                            # looks down a slope or onto a bench below. Seen
+                            # from further off than the edge is classified,
+                            # and it also covers the case where the ground
+                            # below IS mapped, so the map never "ends". Placed
+                            # half a cell back: the fall lies somewhere between
+                            # the two cells. Next to a lip any real fall is the
+                            # drop; elsewhere it has to be steep as well.
+                            run = max(distance - high["at"], terrain.cell_m)
+                            fall = self.drop_min_m if high["lip"] else max(self.drop_min_m, self.drop_grade * run)
+                            if high["ground"] - ground >= fall:
+                                drop(high, high["at"] - terrain.cell_m / 2)
+                        # The line follows the ground the truck can roll to:
+                        # down, but not up a step no truck climbs (a bank, a
+                        # mound) - stepping back down from that is no drop-off.
+                        if high is None or ground - high["ground"] < self.drop_min_m:
+                            line["high"] = {"at": distance, "ground": ground, "lip": kind == "drop-off edge",
+                                            "from": line["from"]}
                     if not grounds:
                         continue
-                    # The mapped ground itself falling away: the radar looks
-                    # down a slope or onto a bench below. Seen from further
-                    # off than the edge is classified, and it also covers the
-                    # case where the ground below IS mapped, so the map never
-                    # "ends". Placed half a cell back: the fall lies somewhere
-                    # between the two cells.
-                    low = min(grounds)
-                    if (upper is not None and "drop-off edge" not in kinds
-                            and all(terrain.hazard_at(*point) != "pit" for point in across)):  # a pit says so itself
-                        run = max(distance - upper[0], terrain.cell_m)
-                        if upper[1] - low >= max(self.drop_min_m, self.drop_grade * run):
-                            kinds.add("drop-off edge")
-                            hazards.append({
-                                "kind": "drop-off edge", "where": side, "source": "map", "firm": True,
-                                "distance_m": max(0, round(upper[0] - end - terrain.cell_m / 2))})
-                    upper = (distance, low)
+                    level = rolled_to(level, min(grounds))
                     ground = terrain.ground_at(x, y)
                     if ground is not None:
                         heights.append((distance, ground))
+                # A line whose mapped ground ends on a lip and stays unmapped to
+                # the end of what was followed, for a cell's length or more.
+                for line in lines:
+                    if line["gap"] is not None and distance - line["gap"] >= terrain.cell_m:
+                        drop(line["high"], line["gap"])
                 # Where the map stops: the first stretch of the corridor with
                 # no ground cell at all. Radar gets no return from beyond a
                 # drop-off or a crest, so "the map ends here" is known long
@@ -401,11 +508,277 @@ class ViewBuilder:
         travel = scan(direction, curvature)
         paths = {where: travel, "ahead" if direction < 0 else "behind": scan(-direction, 0.0)}
 
+        def flanks():
+            """The nearest drop-off at each side of the truck: {"left": found
+            or None, "right": ...}, found = {"distance_m" from that flank, "x", "y"}.
+
+            Every couple of metres along the truck, from its tail to its
+            bumper, the ground is followed outward from the flank. A drop-off
+            is where that ground falls away below the truck's own level:
+            steeply, or by any real amount next to a cell the map calls an
+            edge - also across a strip the radar gets no returns from (the
+            face below a rim lies in its shadow). The edge cell itself is not
+            the drop: it is the flat lip, and the fall may lie beyond it in
+            another direction. A wall ends the search: a berm stands between
+            the truck and what is beyond it."""
+            found = {"left": None, "right": None}
+            if not map_live or terrain is None:
+                return found
+            low, high = -rear_m, front_m
+            step = self.side_step_m
+            for name, sign in (("left", 1.0), ("right", -1.0)):
+                for index in range(int((high - low) / 2.0) + 2):
+                    station = min(low + 2.0 * index, high)
+                    cx, cy = x0 + station * cos_yaw, y0 + station * sin_yaw
+                    # The level the truck stands on there: a drop-off is ground
+                    # that lies below THAT - stepping down from a bank beside
+                    # the road is not one. (The ground under a standing truck
+                    # is not seen: then the first ground beside it is taken.)
+                    base = (None if terrain.hazard_at(cx, cy) in ("wall", "obstacle")
+                            else terrain.ground_at(cx, cy, settled=True))
+                    upper, upper_out, level = base, 0.0, base
+                    # A cell the map calls an edge is the LIP: flat ground at
+                    # the truck's level with a fall next to it - in one of
+                    # its eight neighbours, not necessarily out this way. The
+                    # drop-off is where the ground on this line really falls.
+                    lip = hazard_kind(cx, cy, base) == "drop-off edge"
+                    at, unmapped_since = None, False
+                    for k in range(int(self.side_scan_m / step)):
+                        out = (k + 0.5) * step  # metres beyond the flank
+                        px = cx - sign * (half_width + out) * sin_yaw
+                        py = cy + sign * (half_width + out) * cos_yaw
+                        kind = hazard_kind(px, py, level)
+                        if kind == "wall":
+                            lip = False
+                            break
+                        if kind == "face":
+                            # The face below the rim: the ground has gone by here.
+                            at = (upper_out + step / 2) if upper is not None else out - step / 2
+                            break
+                        ground = None if kind == "obstacle" else terrain.ground_at(px, py, settled=True)
+                        if ground is None:
+                            unmapped_since = unmapped_since or kind is None
+                            continue
+                        if base is None:
+                            base = ground
+                        level = rolled_to(level, ground)
+                        run = max(out - upper_out, terrain.cell_m)
+                        # Beside a lip any real fall is the drop; elsewhere it
+                        # has to be steep as well (a ramp is not a drop-off).
+                        # Measured from the last ground still at the truck's
+                        # level: where the ground goes down in two steps, the
+                        # drop begins at the first.
+                        fall = self.drop_min_m if lip else max(self.drop_min_m, self.drop_grade * run)
+                        low = base - ground >= self.drop_min_m
+                        if upper is not None and low and upper - ground >= fall:
+                            at = upper_out + step / 2  # just past the last high ground
+                            break
+                        if not low:
+                            upper, upper_out, lip, unmapped_since = ground, out, kind == "drop-off edge", False
+                    else:
+                        # The mapped ground ends on a lip: the fall is where it ends.
+                        if lip and unmapped_since and upper is not None:
+                            at = upper_out + step / 2
+                    if at is not None and (found[name] is None or at < found[name]["at"]):
+                        found[name] = {"at": at, "distance_m": round(at), "x": float(px), "y": float(py)}
+                if found[name] is not None:
+                    del found[name]["at"]
+            return found
+
+        beside = flanks()
+
+        # ----- room to manoeuvre -------------------------------------------
+        # What a person standing beside the truck would call out: how much
+        # room in front, how close things are at each side, and whether there
+        # is a way past what stands on the path. Measured across the truck's
+        # line (straight along its heading); left / right are the truck's own.
+        step = self.side_step_m
+        scan_cells = int(self.room_scan_m / step)
+        strip = math.ceil(half_width / step)   # cells from the centreline to the flank
+        solid = ("wall", "obstacle", "pit")
+        in_the_way = solid + ("drop-off edge", "person", "machine", "moving object")
+
+        def across(station, sign):
+            """The ground across the truck's line `station` metres ahead of
+            the cab (negative: behind), out to one side: one entry per
+            side_step_m from the centreline, None = ground to drive on,
+            otherwise what is there. (A cell the map calls an edge is the
+            lip, ground to drive on: the drop-off is where the ground falls.)"""
+            cx, cy = x0 + station * cos_yaw, y0 + station * sin_yaw
+            level = (None if terrain.hazard_at(cx, cy) in ("wall", "obstacle")
+                     else terrain.ground_at(cx, cy, settled=True))
+            cells, unknown = [], []
+            upper, upper_out, fallen, low_from = level, 0.0, False, None
+            lip = hazard_kind(cx, cy, level) == "drop-off edge"
+            for k in range(scan_cells):
+                out = (k + 0.5) * step
+                px, py = cx - sign * out * sin_yaw, cy + sign * out * cos_yaw
+                kind = hazard_kind(px, py, level)
+                ground = terrain.ground_at(px, py, settled=True)
+                if kind in solid:
+                    cells.append(kind)
+                    lip, low_from = False, None
+                elif kind == "face":
+                    # The face below a rim: the drop, from where the ground left the truck's level.
+                    for index in range(k if low_from is None else low_from, k):
+                        cells[index] = "drop-off edge"
+                    cells.append("drop-off edge")
+                    fallen, lip = True, False
+                    low_from = k if low_from is None else low_from
+                elif ground is None:
+                    unknown.append(k)
+                    cells.append("unmapped ground")
+                    continue
+                else:
+                    if level is None:
+                        level = upper = ground
+                    run = max(out - upper_out, terrain.cell_m)
+                    fall = self.drop_min_m if lip else max(self.drop_min_m, self.drop_grade * run)
+                    low = level - ground >= self.drop_min_m
+                    if low and low_from is None:
+                        low_from = unknown[0] if unknown else k
+                    if not fallen and low and upper - ground >= fall:
+                        # The drop begins where the ground first left the truck's level.
+                        fallen = True
+                        for index in range(low_from, k):
+                            cells[index] = "drop-off edge"
+                    elif not low:
+                        fallen, low_from = False, None
+                    cells.append("drop-off edge" if fallen else None)
+                    if not low:
+                        upper, upper_out, lip = ground, out, kind == "drop-off edge"
+                # A strip without returns: the face below a rim when lower
+                # ground follows; a short gap in level ground is just ground.
+                if unknown:
+                    fill = (cells[-1] if cells[-1] == "drop-off edge" else
+                            None if cells[-1] is None and len(unknown) * step <= self.unmapped_gap_m
+                            else "unmapped ground")
+                    for index in unknown:
+                        cells[index] = fill
+                    unknown = []
+            if unknown and lip and not fallen:
+                # The mapped ground ends on a lip: the fall is where it ends.
+                for index in unknown:
+                    cells[index] = "drop-off edge"
+            return cells
+
+        placed = []
+        for item in objects:
+            dx, dy = item["x"] - x0, item["y"] - y0
+            placed.append((dx * cos_yaw + dy * sin_yaw, -dx * sin_yaw + dy * cos_yaw,
+                           0.5 if item["kind"] == "person" else 1.5, item["kind"]))
+
+        def profile(station):
+            """{"left": cells, "right": cells} across the line there, with the tracked objects."""
+            lines = {"left": across(station, 1.0), "right": across(station, -1.0)}
+            for forward, left, radius, kind in placed:
+                if abs(forward - station) > radius + 1.0:
+                    continue
+                for name, sign in (("left", 1.0), ("right", -1.0)):
+                    for k in range(scan_cells):
+                        if abs(sign * (k + 0.5) * step - left) <= radius + step / 2:
+                            lines[name][k] = kind
+            return lines
+
+        def clearance(cells):
+            """Free ground beyond the flank, in metres, and what ends it - (None, None) when nothing does."""
+            for k in range(strip, scan_cells):
+                if cells[k] is not None:
+                    return max(0.0, k * step - half_width), cells[k]
+            return None, None
+
+        def tightest(stations):
+            """The least clearance at each flank over those stations, and the least free width."""
+            sides, width = {"left": None, "right": None}, None
+            for at, station in stations:
+                lines = profile(station)
+                found = {name: clearance(lines[name]) for name in lines}
+                for name, (metres, kind) in found.items():
+                    if metres is not None and (sides[name] is None or math.floor(metres) < sides[name]["m"]):
+                        sides[name] = {"m": math.floor(metres), "kind": kind, "at_m": at}
+                if None not in (found["left"][0], found["right"][0]):
+                    free = math.floor(found["left"][0] + found["right"][0] + 2 * half_width)
+                    if width is None or free < width["m"]:
+                        width = {"m": free, "at_m": at}
+            return sides, width
+
+        def way_past(first, direction, end):
+            """Around what stands on the path: the gap at each side of it.
+            {"left": {"gap_m", "open", "fits", "spare_m", "shift_m", "to"} or None, "right": ...}"""
+            merged, blocked_once = {"left": [None] * scan_cells, "right": [None] * scan_cells}, False
+            for offset in range(-2, 13, 2):   # from just before it to 12 m into it
+                lines = profile(direction * (end + first["distance_m"] + offset))
+                blocked = any(lines[name][k] in in_the_way for name in lines for k in range(strip))
+                if blocked_once and not blocked:
+                    break                     # the truck's strip is free again: past it
+                if blocked or offset <= 0:
+                    blocked_once = blocked_once or blocked
+                    for name in lines:
+                        merged[name] = [old if old is not None else new
+                                        for old, new in zip(merged[name], lines[name])]
+            if not blocked_once:
+                return None
+            # One line from far right (negative) to far left; the body is what
+            # blocks the truck's strip, with everything joined on to it.
+            line = merged["right"][::-1] + merged["left"]
+            centre = scan_cells
+            body = [index for index in range(centre - strip, centre + strip) if line[index] is not None]
+            if not body:
+                return None
+            gaps = {}
+            for name, start, move in (("left", max(body), 1), ("right", min(body), -1)):
+                while 0 <= start + move < len(line) and line[start + move] is not None:
+                    start += move
+                index = start + move
+                while 0 <= index < len(line) and line[index] is None:
+                    index += move
+                cells = abs(index - start) - 1
+                if cells <= 0:
+                    gaps[name] = None
+                    continue
+                gap = math.floor(cells * step)
+                open_end = not 0 <= index < len(line)
+                # The gap's near edge, in metres from the centreline towards that side.
+                edge = ((start + 1 - centre) if move > 0 else (centre - start)) * step
+                gaps[name] = {"gap_m": gap, "open": open_end,
+                              "to": None if open_end else line[index],
+                              "fits": gap >= 2 * half_width + 2 * self.pass_margin_m,
+                              "spare_m": max(0, math.floor(gap - 2 * half_width)),
+                              "shift_m": max(0, math.ceil(edge + self.pass_margin_m + half_width))}
+            return gaps
+
+        room = None
+        if map_live and terrain is not None:
+            body_line = [(0, station) for station in
+                         [min(-rear_m + 2.0 * index, front_m) for index in range(int((front_m + rear_m) / 2.0) + 2)]]
+            room = {"cell_m": terrain.cell_m, "scan_m": round(self.room_scan_m),
+                    "beside": tightest(body_line)[0]}
+            for side, direction, end in (("ahead", 1, front_m), ("behind", -1, rear_m)):
+                path = paths[side]
+                mapped = path["mapped_m"]
+                hazards = [hazard for hazard in path["hazards"]
+                           if mapped is None or hazard["distance_m"] <= mapped]
+                first = hazards[0] if hazards else None
+                reach = first["distance_m"] if first else mapped if mapped is not None else path["reach_m"]
+                sides, width = tightest([(at, direction * (end + at))
+                                         for at in range(0, max(1, int(reach)), 2)])
+                room[side] = {"front_m": first["distance_m"] if first else None,
+                              "kind": first["kind"] if first else None,
+                              "upto_m": reach, "sides": sides, "width": width,
+                              # Clearance alongside the truck and over the next few metres
+                              # (not into what stands on the path: that is the distance in front).
+                              "near": tightest(body_line + [(at, direction * (end + at))
+                                                            for at in (0, 2, 4, 6) if at < max(1, reach)])[0],
+                              # Nobody is driven round at close quarters: a person has to move first.
+                              "past": way_past(first, direction, end)
+                              if first and first["kind"] != "person" else None}
+
         terrain_near, cab_height = [], None
         if map_live and terrain is not None:
             for kind, (x, y) in terrain.nearest(x0, y0, self.terrain_range_m).items():
                 distance, sector = relative(x, y)
-                terrain_near.append({"kind": kind, "distance_m": distance, "sector": sector})
+                terrain_near.append({"kind": kind, "distance_m": distance, "sector": sector,
+                                     "x": float(x), "y": float(y)})
             terrain_near.sort(key=lambda item: item["distance_m"])
             ground = terrain.ground_near(x0, y0)
             if ground is not None and len(pose["position_m"]) > 2:
@@ -421,6 +794,11 @@ class ViewBuilder:
                 "stopping_m": math.ceil(self.vehicle.stopping_m(speed)) if moving else 0,
                 "map_live": bool(map_live), "map_age_s": map_age_s, "paths": paths,
                 "path_hazard": travel["hazard"], "path_hazard_firm": travel["firm"],
+                # Drop-offs at the truck's flanks: {"left": found or None, "right": ...}.
+                "beside": beside, "side_scan_m": round(self.side_scan_m),
+                # Room to manoeuvre (None without a live map): clearance at the
+                # flanks, the free width ahead / behind, the way past an obstacle.
+                "room": room,
                 "objects": objects, "terrain": terrain_near,
                 "terrain_range_m": round(self.terrain_range_m),
                 "danger_zone_m": round(self.path_reach_m),
@@ -457,8 +835,9 @@ def vehicle_text(vehicle, view=None):
         f"{math.ceil(vehicle.stopping_m(vehicle.max_speed_mps))} m to stop, counting "
         f"{vehicle.reaction_s} s for the operator to react.",
         f"- Tightest turn: {vehicle.min_turn_radius_m:g} m radius at low speed, widening to "
-        f"{round(max(vehicle.min_turn_radius_m, vehicle.max_speed_mps ** 2 / vehicle.lateral_accel_mps2))}"
-        " m at top speed. It cannot turn on the spot.",
+        f"{round(vehicle.top_speed_turn_radius_m)} m at top speed. "
+        + ("Standing still it can turn slowly on the spot." if vehicle.turns_on_the_spot
+           else "It cannot turn on the spot."),
     ]
     cab_height = view.get("cab_height_m") if view else None
     for radar_id, mount in mounts.items():
@@ -503,6 +882,8 @@ def present_kinds(view):
     kinds = {item["kind"] for item in view["objects"]} | {item["kind"] for item in view["terrain"]}
     for path in view["paths"].values():
         kinds |= {hazard["kind"] for hazard in path["hazards"]}
+    if any(view["beside"].values()):
+        kinds.add("drop-off edge")
     return kinds
 
 
@@ -548,11 +929,93 @@ def distance_facts(view):
             facts.append({"m": item["distance_m"], "kind": item["kind"],
                           "sides": set(item["sector"].split("-")),
                           "text": f"{item['kind']} {item['distance_m']} m {SECTOR_WORDS[item['sector']]}"})
+        for flank, found in view["beside"].items():
+            if found:
+                facts.append({"m": found["distance_m"], "kind": "drop-off edge", "sides": {flank},
+                              "text": f"drop-off edge beside the truck, {found['distance_m']} m "
+                                      f"{SECTOR_WORDS[flank]}"})
     for item in view["objects"]:
         distance, _ = _shown_distance(item, view)
         facts.append({"m": distance, "kind": item["kind"], "sides": set(item["sector"].split("-")),
                       "text": f"{item['kind']}, {distance} m {SECTOR_WORDS[item['sector']]}"})
     return facts
+
+
+def _clear_text(found, scan_m):
+    return (f"{found['m']} m to the {found['kind']}" if found
+            else f"nothing within {scan_m} m")
+
+
+def _gap_text(name, gap, width_m):
+    if gap is None:
+        return f"on the {name.upper()}: no gap"
+    extent = (f"at least {gap['gap_m']} m wide (open ground)" if gap["open"]
+              else f"{gap['gap_m']} m wide, up to the {gap['to']}")
+    if not gap["fits"]:
+        return f"on the {name.upper()}: gap {extent} - too narrow for the truck"
+    return (f"on the {name.upper()}: gap {extent} - the truck fits with {gap['spare_m']} m to spare; "
+            f"move {gap['shift_m']} m to the {name}")
+
+
+def room_lines(view, sides=("ahead", "behind")):
+    """The room to manoeuvre as lines of text: clearance at the flanks, the
+    free width along each way, and the way past what stands on the path."""
+    room = view.get("room") if view else None
+    if not room:
+        return []
+    scan = room["scan_m"]
+    lines = [f"Room to manoeuvre (from the ground map, in {room['cell_m']:g} m cells: figures are "
+             f"\"about\"; the truck is {view['width_m']} m wide):"]
+    lines += [f"- {name.upper()} of the truck now: {_clear_text(room['beside'][name], scan)}"
+              for name in ("left", "right")]
+    for side in sides:
+        way = room[side]
+        for name in ("left", "right"):
+            if way["sides"][name] and way["sides"][name]["m"] != (room["beside"][name] or {}).get("m"):
+                lines.append(f"- {name.upper()} along the way {side}: tightest "
+                             f"{_clear_text(way['sides'][name], scan)}")
+        if way["width"]:
+            lines.append(f"- narrowest free width {side}: {way['width']['m']} m")
+        if way["past"]:
+            lines += [f"- past the {way['kind']} {way['front_m']} m {side}, "
+                      + _gap_text(name, way["past"][name], view["width_m"]) for name in ("left", "right")]
+    return lines
+
+
+def room_side_numbers(view, name):
+    """The figures that belong to one side ("left" / "right") of the truck."""
+    room = view.get("room") if view else None
+    numbers = set()
+    if room:
+        groups = [room["beside"]] + [room[side][key] for side in ("ahead", "behind")
+                                     for key in ("sides", "near")]
+        numbers |= {group[name]["m"] for group in groups if group[name]}
+        for side in ("ahead", "behind"):
+            gap = (room[side]["past"] or {}).get(name)
+            if gap:
+                numbers |= {gap["gap_m"], gap["spare_m"], gap["shift_m"]}
+    return {float(number) for number in numbers}
+
+
+def room_numbers(view):
+    """Every figure of the room to manoeuvre: widths and clearances, which
+    belong to no single object's distance."""
+    room = view.get("room") if view else None
+    if not room:
+        return set()
+    numbers = set()
+    for found in room["beside"].values():
+        if found:
+            numbers.add(found["m"])
+    for side in ("ahead", "behind"):
+        way = room[side]
+        numbers |= {found["m"] for group in (way["sides"], way["near"]) for found in group.values() if found}
+        if way["width"]:
+            numbers.add(way["width"]["m"])
+        for gap in (way["past"] or {}).values():
+            if gap:
+                numbers |= {gap["gap_m"], gap["spare_m"], gap["shift_m"]}
+    return {float(number) for number in numbers}
 
 
 def clock_text(clock=None):
@@ -649,6 +1112,16 @@ def situation_text(view, conditions=None, focus=None, clock=None):
                          f"{motion}, {place}")
         if len(items) > 8:
             lines.append(f"- and {len(items) - 8} more further away")
+    if view["map_live"] and wanted("terrain", "travel", "self"):
+        lines.append(f"Ground at the truck's sides (checked {view['side_scan_m']} m out from each flank): "
+                     + "; ".join(
+                         f"a drop-off edge {found['distance_m']} m {SECTOR_WORDS[flank]}" if found
+                         else f"no drop-off found {SECTOR_WORDS[flank]}"
+                         for flank, found in view["beside"].items()) + ".")
+    # Only when asked about: many figures, which a small model mixes up.
+    if view["map_live"] and focus is not None and "room" in focus:
+        lines += room_lines(view, [side for side in (view["where"], "behind" if view["where"] == "ahead" else "ahead")
+                                   if side in focus or side == view["where"]])
     if view["map_live"] and wanted("terrain"):
         near = "; ".join(f"{item['kind']} {item['distance_m']} m {SECTOR_WORDS[item['sector']]}"
                          for item in view["terrain"])

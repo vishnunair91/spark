@@ -35,7 +35,8 @@
         ],
         "yaw_deg": 0,
         "pitch_deg": 0,
-        "vertical_fov_deg": 60
+        "vertical_fov_deg": 60,
+        "horizontal_fov_deg": 60
       },
       {
         "radar_id": "radar_front_bottom",
@@ -46,8 +47,9 @@
         ],
         "yaw_deg": 0,
         "pitch_deg": -20,
-        "max_range_m": 50,
-        "vertical_fov_deg": 60
+        "max_range_m": 75,
+        "vertical_fov_deg": 60,
+        "horizontal_fov_deg": 70
       },
       {
         "radar_id": "radar_left",

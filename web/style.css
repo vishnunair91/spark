@@ -211,10 +211,16 @@ kbd { font-family: inherit; font-size: 10px; background: #27343f; border: 1px so
 .key-group span { font-size: 10px; color: #a3b5bf; margin-left: 4px; }
 .poc-note { font-size: 8px; color: #617684; letter-spacing: 1px; margin-left: 12px; }
 .quick-toggles { position: absolute; z-index: 4; right: 35px; top: 110px; display: flex; gap: 6px; }
-.quick-toggles button { min-width: 58px; padding: 6px 8px; font-size: 10px; letter-spacing: 1.2px; line-height: 1.5; background: #162830bd; color: #c5d2d8; user-select: none; white-space: nowrap; }
-.quick-toggles button span { display: block; font-size: 8px; color: #8fa3ad; }
-.quick-toggles button[aria-pressed="true"] { background: var(--amber); color: #14212a; border-color: var(--amber); }
-.quick-toggles button[aria-pressed="true"] span { color: #14212a; }
+/* JARVIS alert level: a second, smaller row under the quick toggles, there only while JARVIS announces. */
+.alert-levels { position: absolute; z-index: 4; right: 35px; top: 157px; display: flex; gap: 6px; }
+.alert-levels[hidden] { display: none; }
+.quick-toggles button, .alert-levels button { min-width: 58px; padding: 6px 8px; font-size: 10px; letter-spacing: 1.2px; line-height: 1.5; background: #162830bd; color: #c5d2d8; user-select: none; white-space: nowrap; }
+.alert-levels button { padding: 3px 8px; font-size: 9px; }
+.alert-levels button:disabled { opacity: .5; }
+.quick-toggles button span, .alert-levels button span { display: block; font-size: 8px; color: #8fa3ad; }
+.alert-levels button span { font-size: 7px; }
+.quick-toggles button[aria-pressed="true"], .alert-levels button[aria-pressed="true"] { background: var(--amber); color: #14212a; border-color: var(--amber); }
+.quick-toggles button[aria-pressed="true"] span, .alert-levels button[aria-pressed="true"] span { color: #14212a; }
 /* JARVIS: a subtitle line at the bottom of the windshield. It shows what was
    said and heard for a few seconds, then shrinks to its small status chip. */
 .voice-bar { position: absolute; z-index: 7; left: 50%; bottom: 264px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px;
@@ -266,6 +272,7 @@ body:has(#rear-view:not([hidden])):has(.radar-aim:not(.folded):not([hidden])) .v
   .site-card { left: 20px; top: 85px; padding: 13px; }
   h1 { font-size: 19px; } .site-card p { font-size: 10px; }
   .quick-toggles { right: 20px; top: 90px; }
+  .alert-levels { right: 20px; top: 137px; }
   .dashboard { padding-left: 125px; padding-right: 15px; gap: 10px; }
   .steering-wheel { left: 10px; width: 100px; height: 100px; top: 52px; }
   .wheel-centre { left: 16px; top: 21px; } .wheel-spoke { top: 34px; }
@@ -295,6 +302,8 @@ body:has(#rear-view:not([hidden])):has(.radar-aim:not(.folded):not([hidden])) .v
   .site-card button { padding: 4px 8px; font-size: 10px; }
   .quick-toggles { top: 73px; right: 25px; }
   .quick-toggles button { min-width: 50px; padding: 4px 6px; font-size: 9px; }
+  .alert-levels { top: 113px; right: 25px; }
+  .alert-levels button { min-width: 50px; padding: 2px 6px; font-size: 8px; }
   .voice-bar { bottom: 197px; }
   .voice-said { font-size: 13px; }
   .dashboard { height: 150px; bottom: 36px; padding-top: 12px; padding-bottom: 8px; }

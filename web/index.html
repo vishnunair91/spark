@@ -40,6 +40,8 @@
         <label class="toggle"><input id="fog" type="checkbox" checked> Dense fog</label>
         <label class="toggle"><input id="night" type="checkbox"> Night view</label>
       </div>
+      <label class="slider-row" title="How dense the fog is: further right = denser, the eye sees less far. The view only: the radars and the HUD are not affected.">Fog density <output id="fog-density-value" for="fog-density">VISIBILITY 10 m</output>
+        <input id="fog-density" type="range" min="0" max="100" step="1" value="66"></label>
       <div id="visibility-mode" class="visibility-mode" aria-live="polite">DENSE FOG / LOW VISIBILITY</div>
       <label class="toggle"><input id="radar-hud" type="checkbox"> Radar HUD overlay</label>
       <label class="slider-row" title="How strongly the distance (path) lines of the HUD are drawn on the windshield">Distance line opacity <output id="path-opacity-value" for="path-opacity">100%</output>
@@ -133,6 +135,10 @@
       <button id="quick-hud" type="button" data-toggles="radar-hud" aria-pressed="false">HUD<span>OFF</span></button>
       <button id="quick-voice" type="button" data-toggles="voice" aria-pressed="false" title="JARVIS: announces when the truck must stop; hold V to talk. Switches Hey Jarvis off.">JARVIS<span>OFF</span></button>
       <button id="quick-hands-free" type="button" data-toggles="hands-free" aria-pressed="false" title="Hey Jarvis: hands-free, it only answers. Say “Hey Jarvis” to talk, “Bye Jarvis” to end. Switches JARVIS off.">HEY JARVIS<span>OFF</span></button>
+    </section>
+    <section id="alert-levels" class="alert-levels" aria-label="JARVIS alert level" hidden>
+      <button id="alert-caution" type="button" data-level="caution" aria-pressed="false" title="Caution level: JARVIS announces a hazard on the truck's path from where it enters the danger zone (40 m), again as it comes nearer, and when the truck has to stop.">CAUTION<span>IN ZONE</span></button>
+      <button id="alert-critical" type="button" data-level="critical" aria-pressed="false" title="Critical level: JARVIS announces only when the truck has to stop.">CRITICAL<span>STOP ONLY</span></button>
     </section>
     <section id="voice-bar" class="voice-bar" aria-label="JARVIS voice assistant" hidden>
       <button id="voice-talk" type="button" aria-pressed="false" title="Hold to talk (V). A short tap keeps the microphone open.">TALK<span>HOLD V</span></button>

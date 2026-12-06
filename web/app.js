@@ -40,6 +40,13 @@ const cabinConfig = {
   path_smoothing_s: 0.2,   // how slowly the path lines follow a steering change
   path_opacity: 1,         // where the "Distance line opacity" slider starts
   tilt_rate_deg_s: 20,     // front-radar tilt speed with the joystick fully pushed
+  aim_footprint_s: 4,      // how long the radar coverage footprint stays after an aim change (0 = never shown)
+  barge_in_ratio: 1.5,     // open microphone: the operator is heard over the assistant from this many times its own loudness (0 = off)
+  barge_in_level: 1200,    // ... and never below this microphone level (0-32767)
+  alerts_wait_for_operator: 0,  // 1 = a new STOP alert waits until the operator has finished speaking
+  alert_max_age_s: 2,      // a hazard announcement that cannot start within this time of being raised is shown, not spoken
+  fog_from_m: 7,           // dense fog is measured from where the driver first sees the road over the dashboard
+  fog_visibility_m: 10,    // dense fog: how far beyond that the eye still makes things out (where the Fog density slider starts)
 };
 
 async function loadCabinConfig() {
@@ -56,6 +63,10 @@ async function loadCabinConfig() {
   }
   cabinConfig.path_max_turn_deg = Math.max(5, Math.min(170, cabinConfig.path_max_turn_deg));
   cabinConfig.path_opacity = Math.max(0, Math.min(1, cabinConfig.path_opacity));
+  if (cabinConfig.barge_in_ratio > 0) cabinConfig.barge_in_ratio = Math.max(1.1, cabinConfig.barge_in_ratio);
+  cabinConfig.alert_max_age_s = Math.max(0.5, cabinConfig.alert_max_age_s);
+  cabinConfig.fog_from_m = Math.max(0, cabinConfig.fog_from_m);
+  cabinConfig.fog_visibility_m = Math.max(1, cabinConfig.fog_visibility_m);
 }
 const AIM_TRAVEL_DEG = 135;    // knob travel either side of its detent
 const AIM_RANGE_DEG = { pitch_deg: 45, yaw_deg: 90 };  // radar swing at full knob travel
@@ -1090,18 +1101,46 @@ function ensurePointCapacity(count) {
   pointCloud.geometry = geometry;
 }
 
+// The Fog density slider: 0 (thin, the eye sees FOG_THIN_M) to 100 (dense,
+// FOG_DENSE_M), in equal ratios per step.
+const FOG_THIN_M = 100, FOG_DENSE_M = 3;
+let fogVisibilityM = cabinConfig.fog_visibility_m;
+
+function setFogVisibility(metres, moveSlider = false) {
+  fogVisibilityM = Math.max(FOG_DENSE_M, Math.min(FOG_THIN_M, metres));
+  if (moveSlider) {
+    $("fog-density").value = Math.round(100 * Math.log(fogVisibilityM / FOG_THIN_M) / Math.log(FOG_DENSE_M / FOG_THIN_M));
+  }
+  $("fog-density-value").textContent =
+    `VISIBILITY ${fogVisibilityM < 10 ? fogVisibilityM.toFixed(1).replace(".0", "") : Math.round(fogVisibilityM)} m`;
+  applyAtmosphere();
+}
+$("fog-density").addEventListener("input", (event) => {
+  setFogVisibility(FOG_THIN_M * (FOG_DENSE_M / FOG_THIN_M) ** (Number(event.currentTarget.value) / 100));
+});
+// Released: give the keyboard back to driving.
+$("fog-density").addEventListener("change", (event) => event.currentTarget.blur());
+
 function applyAtmosphere() {
   if (!renderer) return;
   const fog = $("fog").checked;
   const night = $("night").checked;
   skyDome.visible = !night && !fog;
   fogGlow.visible = night && fog;
+  // Dense fog thickens with distance the way real fog does: everything gets
+  // hazier the further away it is, with no clear zone and no curtain. Its
+  // density is such that only 5 % of the contrast is left at the visibility
+  // distance (the Fog density slider; it starts at fog_visibility_m of
+  // web/cabin_config.json). That distance is counted from fog_from_m ahead of
+  // the eye: the cab is 4 m up and the dashboard hides the road nearer than
+  // that, so counted from the eye itself nothing would show.
+  const denseFog = (colour) => new THREE.FogExp2(colour, Math.sqrt(3) / (cabinConfig.fog_from_m + fogVisibilityM));
   if (night) {
     // Fog at night is not black: it scatters what light there is, so distance
     // dissolves into a dim grey murk and the headlights raise a pale haze in
     // front of the truck (fogGlow) instead of reaching down the road.
     world.background = new THREE.Color(fog ? 0x1f262c : 0x04060a);
-    world.fog = fog ? new THREE.FogExp2(0x1f262c, 0.05) : new THREE.Fog(0x04060a, 60, 480);
+    world.fog = fog ? denseFog(0x1f262c) : new THREE.Fog(0x04060a, 60, 480);
     sunLight.intensity = 0;
     sunLight.castShadow = false;
     hemiLight.intensity = 0.05;
@@ -1110,7 +1149,7 @@ function applyAtmosphere() {
     headlights.intensity = fog ? 160 : 280;
   } else if (fog) {
     world.background = new THREE.Color(0xb3bac0);
-    world.fog = new THREE.FogExp2(0xb3bac0, 0.05);
+    world.fog = denseFog(0xb3bac0);
     sunLight.intensity = 0.5;
     sunLight.castShadow = false;
     hemiLight.intensity = 0.55;
@@ -1320,6 +1359,7 @@ function updateVisibility() {
     ? (night ? "NIGHT + DENSE FOG / LOW VISIBILITY" : "DENSE FOG / LOW VISIBILITY")
     : (night ? "NIGHT / HEADLIGHTS ON" : "DAYLIGHT / CLEAR VIEW");
   $("simulator").classList.toggle("night-view", night);
+  $("fog-density").disabled = !fog;
   applyAtmosphere();
   if (pointCloud) pointCloud.visible = points;
   radarCanvas.hidden = !points;
@@ -1912,14 +1952,10 @@ function rebuildHudTracks(tracks) {
     marker.position.copy(toScene(...track.position_m)).add(new THREE.Vector3(0, 1.4, 0));
     marker.renderOrder = 9;
     hudTrackGroup.add(marker);
-    let text = track.class
+    const text = track.class
       ? `${track.class.toUpperCase()} ${Math.round((track.class_confidence ?? 0) * 100)}%`
       : "TRACK";
-    if (track.gait_confirmed) {
-      const hz = track.micro_doppler?.cadence_hz;
-      text += ` · GAIT${hz ? ` ${hz.toFixed(1)}Hz` : ""}`;
-    }
-    const label = hudTextSprite(text, track.gait_confirmed ? "#ffd166" : "#d7fbe8", 1.7);
+    const label = hudTextSprite(text, "#d7fbe8", 1.7);
     label.userData.minPixels = 12;  // a person far off must stay readable
     label.renderOrder = 13;         // never hidden behind a terrain label
     label.position.copy(marker.position).add(new THREE.Vector3(0, 2.4, 0));
@@ -1932,15 +1968,26 @@ function rebuildHudTracks(tracks) {
 // ego motion alone (speed and yaw rate): a straight corridor, or an arc while
 // steering. Drawn on the glass (no depth test) so fog and berms never hide
 // them, draped over the radar-perceived ground where the map knows it. They
-// turn amber from the first mapped hazard cell or drawn track in the corridor.
+// turn amber from the first hazard under the truck's width: a mapped wall,
+// obstacle or pit cell, the place where the mapped ground falls away, or a
+// drawn track in the corridor.
 const PATH_SAMPLES = 40;
 const PATH_HALF_WIDTH_M = 2.6;   // side radars sit 2.5 m off the centreline
 const PATH_START_M = 5;          // first ground visible past the bonnet
-const PATH_REACH_M = 40;         // the danger zone: how far ahead the path is drawn and checked
+const PATH_REACH_M = 25;         // the danger zone: how far ahead the path is drawn and checked
 const PATH_DASH_SPACING_M = 6;
 const PATH_DASH_LENGTH_M = 2;
 const PATH_MAX_DASHES = 12;
 const PATH_MAP_STALE_MS = 5000;
+// A drop-off on the path, by the same rules as JARVIS's path scan
+// (radar_situation.py, ViewBuilder): a fall in the mapped ground of at least
+// PATH_DROP_MIN_M, and - unless it is next to a lip - at least PATH_DROP_GRADE
+// steep; or mapped ground that ends on a lip for PATH_UNMAPPED_GAP_M. The
+// truck's sides are followed PATH_EDGE_MARGIN_M wider than the truck is.
+const PATH_DROP_MIN_M = 1.5;
+const PATH_DROP_GRADE = 0.5;
+const PATH_UNMAPPED_GAP_M = 6;
+const PATH_EDGE_MARGIN_M = 1;
 const PATH_QUADS = 2 * (2 * (PATH_SAMPLES - 1) + PATH_MAX_DASHES);  // halo + core layers
 let hudPath = null;
 let pathOpacity = 1;             // the "Distance line opacity" slider
@@ -1994,13 +2041,104 @@ function perceivedHeight(x, y) {
   return near * (1 - fx) + far * fx;
 }
 
-// Hazard label of the mapped cell under (x, y); cells still inside the
-// "mapping" age stay neutral here exactly as they do in the terrain tint.
-function pathCellHazard(x, y) {
-  const entry = hudGrid.get(`${Math.floor(x / hudCellSize)},${Math.floor(y / hudCellSize)}`);
-  if (!entry || entry.synthetic || !HUD_LABELS[entry.category]) return null;
-  if (entry.age !== null && entry.age !== undefined && entry.age < HUD_YOUNG_CELL_S) return null;
-  return HUD_LABELS[entry.category][0];
+// The mapped cell under (x, y) as the path check needs it. Cells the map is
+// only interpolating across a gap count as unmapped; cells still inside the
+// "mapping" age have no settled class or height yet, exactly as they stay
+// neutral in the terrain tint.
+function pathCell(x, y) {
+  const key = `${Math.floor(x / hudCellSize)},${Math.floor(y / hudCellSize)}`;
+  const entry = hudGrid.get(key);
+  const mapped = Boolean(entry) && !entry.synthetic;
+  const settled = mapped && !(entry.age !== null && entry.age !== undefined && entry.age < HUD_YOUNG_CELL_S);
+  return { key, mapped, settled, z: settled ? entry.z : null, category: settled ? entry.category : 0 };
+}
+
+// What the truck meets along the path: {distance from the cab, label} of the
+// first terrain hazard within `reach`, or null. samples: [{distance, x, y, nx,
+// ny}, ...]; they may run on beyond `reach` - nothing out there is named, it
+// only settles what a lip within reach is.
+//
+// A cell the map calls an EDGE is the lip: flat ground at the truck's level
+// with a fall next to it - and that fall may just as well lie beside the path,
+// as along a haul road that runs down the side of a pit. A lip is no hazard on
+// the path by itself. The drop-off is where the ground under the truck really
+// falls, so lines along its path are followed each on its own - a face going
+// down, lower ground, or mapped ground that ends on a lip: its left side,
+// centre and right side, and one more just outside each side. A side that runs
+// along the very rim of a lip is as good as over it: the cells are metres
+// wide, and of ground that falls away the radar sees only the top. For the
+// same reason a drop after a lip is counted from the near side of that lip
+// cell: the fall may begin anywhere within it.
+function pathTerrainHazard(samples, reach) {
+  let hazard = null, drop = null, level = null, last = 0;
+  const outer = PATH_HALF_WIDTH_M + PATH_EDGE_MARGIN_M;
+  const lines = [-outer, -PATH_HALF_WIDTH_M, 0, PATH_HALF_WIDTH_M, outer].map(lateral => (
+    { lateral, outside: Math.abs(lateral) > PATH_HALF_WIDTH_M, high: null, gap: null, cell: null, from: 0 }));
+  const dropAt = (high, distance) => {
+    const at = high?.lip ? high.from : distance;
+    if (at <= reach + 1e-6 && (drop === null || at < drop)) drop = at;
+  };
+  for (const { distance, x, y, nx, ny } of samples) {
+    const inside = distance <= reach + 1e-6;
+    const grounds = [];
+    last = distance;
+    for (const line of lines) {
+      const cell = pathCell(x + line.lateral * nx, y + line.lateral * ny);
+      if (cell.key !== line.cell) { line.cell = cell.key; line.from = distance; }
+      const within = inside && !line.outside;  // under the truck's own width, within reach
+      // What the cell is to a truck coming from ground at `level`: the flat
+      // top of a raised block is a wall to it, and a "wall" lying below it is
+      // the face going down from a rim - the drop itself.
+      let kind = { 3: "WALL", 4: "LIP", 5: "OBSTACLE", 6: "PIT" }[cell.category] ?? null;
+      if (kind === "LIP" && level !== null && cell.z - level >= PATH_DROP_MIN_M) kind = "WALL";
+      else if (kind === "WALL" && level !== null && level - cell.z >= PATH_DROP_MIN_M) kind = "FACE";
+      const high = line.high;  // this line's last ground: where, how high, a lip?
+      if (kind === "WALL" || kind === "OBSTACLE") {
+        // They stand above the ground around them: stepping down from one is not a drop-off.
+        if (within) hazard ??= { distance, label: kind };
+        line.gap = null;
+        continue;
+      }
+      if (!cell.settled) {
+        if (cell.mapped) line.gap = null;
+        else if (high?.lip) {
+          // No returns from beyond a lip: the face below it lies in the radar's shadow.
+          line.gap ??= distance;
+          if (distance - line.gap >= PATH_UNMAPPED_GAP_M) dropAt(high, distance);
+        }
+        continue;
+      }
+      line.gap = null;
+      if (within) grounds.push(cell.z);
+      if (kind === "PIT") {
+        if (within) hazard ??= { distance, label: kind };  // a pit says so itself
+        continue;                                          // (and is no level to follow)
+      }
+      if (kind === "FACE") dropAt(high, distance);
+      else if (high) {
+        // Placed half a cell back: the fall lies somewhere between the two cells.
+        const run = Math.max(distance - high.at, hudCellSize);
+        const fall = high.lip ? PATH_DROP_MIN_M : Math.max(PATH_DROP_MIN_M, PATH_DROP_GRADE * run);
+        if (high.z - cell.z >= fall) dropAt(high, high.at - hudCellSize / 2);
+      }
+      // The line follows the ground the truck can roll to: down, but not up a
+      // step no truck climbs - stepping back down from that is no drop-off.
+      if (!high || cell.z - high.z < PATH_DROP_MIN_M) {
+        line.high = { at: distance, z: cell.z, lip: kind === "LIP", from: line.from };
+      }
+    }
+    if (grounds.length) {
+      const low = Math.min(...grounds);
+      if (level === null || low - level < PATH_DROP_MIN_M) level = low;
+    }
+  }
+  // A line whose mapped ground ends on a lip and stays unmapped to the end of
+  // what was followed, for a cell's length or more.
+  for (const line of lines) {
+    if (line.gap !== null && last - line.gap >= hudCellSize) dropAt(line.high, line.gap);
+  }
+  if (drop !== null && (!hazard || drop < hazard.distance)) hazard = { distance: drop, label: HUD_LABELS[4][0] };
+  return hazard;
 }
 
 function updateHudPath(now) {
@@ -2047,7 +2185,6 @@ function updateHudPath(now) {
     cabinConfig.path_max_turn_deg * Math.PI / 180 / Math.max(Math.abs(pathCurvature), 1e-6)));
   const step = (reach - PATH_START_M) / (PATH_SAMPLES - 1);
   const samples = [];
-  let hazard = null;
   let height = z0 - pathCab.height;
   for (let i = 0; i < PATH_SAMPLES; i++) {
     const distance = PATH_START_M + i * step;
@@ -2057,13 +2194,20 @@ function updateHudPath(now) {
     // cell (or a wall top) cannot spike the line.
     if (mapped !== null) height += clampAim(mapped - height, 0.35 * step);
     samples.push({ ...point, distance, z: height });
-    if (live && !hazard) {
-      for (const side of [-1, 0, 1]) {
-        const label = pathCellHazard(point.x + side * PATH_HALF_WIDTH_M * point.nx,
-                                     point.y + side * PATH_HALF_WIDTH_M * point.ny);
-        if (label) { hazard = { distance, label }; break; }
+  }
+  let hazard = null;
+  if (live) {
+    // Whether the ground falls beyond a lip near the end of the drawn path
+    // shows only past that end: the check looks that much further (not round
+    // a turn, though - that is ground the truck is not going to).
+    const further = [];
+    if (reach >= PATH_REACH_M) {
+      for (let i = 0; i < Math.ceil((PATH_UNMAPPED_GAP_M + hudCellSize) / step); i++) {
+        const distance = PATH_START_M + (PATH_SAMPLES + i) * step;
+        further.push({ ...pathAt(distance), distance });
       }
     }
+    hazard = pathTerrainHazard(samples.concat(further), reach);
   }
   if (live) {
     for (const track of hudShownTracks) {
@@ -2159,7 +2303,6 @@ function truckEnd(direction) {
 // ground is taken as level at the truck's wheels). It follows the knob live,
 // so turning it shows at once which ground gains and loses coverage.
 const AIM_FOOTPRINT_STEPS = 24;
-const AIM_FOOTPRINT_HOLD_MS = 6000;
 let aimFootprint = null;
 let aimShownAt = -Infinity;  // performance.now() of the last aim change or radar selection
 
@@ -2190,9 +2333,12 @@ function updateAimFootprint(now) {
   ensureAimFootprint();
   const sensor = inspectionSensor();
   const axis = sensor && inspectionAxis(sensor.radar_id);
-  const moved = Boolean(sensor) && Math.abs(aimOffset(sensor, axis, shownAim(sensor, axis))) >= 0.05;
-  const recent = Boolean(knobDrag) || now - aimShownAt < AIM_FOOTPRINT_HOLD_MS;
-  const visible = Boolean(sensor) && Boolean(pathCab) && connected && (recent || moved);
+  // Shown while a radar is being aimed (knob or joystick) and for a few
+  // seconds after, then it fades away - also when the radar stays off its
+  // starting angle: the aim panel and the tilt readout keep saying that.
+  const aiming = Boolean(knobDrag) || frontTiltPush() !== 0;
+  const left = aiming ? Infinity : cabinConfig.aim_footprint_s * 1000 - (now - aimShownAt);
+  const visible = Boolean(sensor) && Boolean(pathCab) && connected && left > 0;
   aimFootprint.fill.visible = aimFootprint.edge.visible = visible;
   if (!visible) return;
   const [x0, y0, z0] = shownPose.position_m;
@@ -2241,7 +2387,7 @@ function updateAimFootprint(now) {
   edge.needsUpdate = true;
   // One saturated HUD colour for every radar: the pale per-sensor colours
   // read as haze against bright fog.
-  const strength = recent ? 1 : 0.5;  // steady reminder while a radar is off its default aim
+  const strength = Math.min(1, left / 1000);  // fades out over its last second
   aimFootprint.fill.material.color.setRGB(0.1, 0.92, 1);
   aimFootprint.fill.material.opacity = 0.24 * strength;
   aimFootprint.edge.material.color.setRGB(0.55, 1, 1);
@@ -2312,7 +2458,9 @@ $("radar-hud").addEventListener("change", (event) => setRadarHud(event.currentTa
 //        the outbox only once the pipeline acknowledged it; until then it is
 //        resent, so operator speech survives a hiccup or a busy recogniser.
 const VOICE_RANK = { critical: 3, warning: 2, caution: 1, info: 0 };
-const VOICE_SPEAK_FOR_MS = { hazard: 6000, status: 15000, answer: 45000 };  // then it is old news
+// How long after it was raised a message may still start being spoken; then it
+// is old news. (A hazard announcement: alert_max_age_s of cabin_config.json.)
+const VOICE_SPEAK_FOR_MS = { guide: 4000, status: 15000, answer: 45000 };
 const VOICE_TAP_MS = 350;          // a press shorter than this latches the microphone open
 const VOICE_OUTBOX_LIMIT = 1200;   // 5 minutes of unsent speech
 const VOICE_WORKLET = `
@@ -2356,8 +2504,11 @@ const voice = {
   mic: null, micError: null, talks: 0, talking: false, want: false, held: false, latched: false,
   ignoreUp: false, downAt: 0, operatorSpokeAt: 0,
   handsFree: false, quietUntil: 0,
+  lastHeard: 0,                    // id of the latest thing the pipeline recognised from the operator
+  echoLevel: 0, bargeHold: null,   // the assistant's own loudness in the microphone; a chunk awaiting the next
   outbox: [], sending: false, sendTalk: null, sendSession: null, sendSeq: 0,
 };
+const VOICE_BARGE_WARMUP_MS = 750;  // the start of each sentence only teaches how loud the assistant is
 
 const pause = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -2400,6 +2551,8 @@ function voiceShowStatus() {
   // A STOP that still stands: driving at that hazard again is announced at once.
   else if (state.alert?.length) text = `STOP ALERT STANDS · ${state.alert.join(" + ").toUpperCase()}`;
   else text = "READY · HOLD V TO TALK";
+  // Guiding past something: the distances are being called out ("stop guiding" ends it).
+  if (state?.guiding && !voice.offline) text = `GUIDING ${state.guiding === "behind" ? "REAR" : "FRONT"} · ${text}`;
   if (!voice.offline && state && !state.llm) text += " · OLLAMA NOT REACHABLE";
   if (voice.outbox.length > 8 && !voice.offline) text += ` · SENDING ${Math.round(voice.outbox.length / 4)} s`;
   $("voice-status").textContent = text;
@@ -2407,6 +2560,36 @@ function voiceShowStatus() {
   $("voice-talk").setAttribute("aria-pressed", String(voice.talking));
   $("voice-talk").querySelector("span").textContent = voice.handsFree ? "MIC OPEN"
     : voice.talking ? (voice.latched ? "MIC OPEN" : "LISTENING") : "HOLD V";
+  voiceShowAlertLevel();
+}
+
+// The two alert-level buttons on the windshield switch the pipeline's own
+// `announce` setting (the one on the pipeline page): CAUTION = hazards are
+// announced from where they enter the danger zone, CRITICAL = only when the
+// truck has to stop. They show while JARVIS announces by itself.
+function voiceShowAlertLevel() {
+  const state = voice.state;
+  const announcing = voice.enabled
+    && (!voice.handsFree || (state?.hands_free_announce ?? "none") === "all");
+  $("alert-levels").hidden = !announcing;
+  for (const button of $("alert-levels").querySelectorAll("button")) {
+    // ("warning", settable on the pipeline page, lies between the two: it shows as CAUTION.)
+    const pressed = Boolean(state?.announce)
+      && (button.dataset.level === "critical") === (state.announce === "critical");
+    button.setAttribute("aria-pressed", String(pressed));
+    button.disabled = !state || Boolean(voice.offline);
+  }
+}
+
+for (const button of $("alert-levels").querySelectorAll("button")) {
+  button.addEventListener("click", async (event) => {
+    if (event.detail > 0) button.blur();  // keep the keyboard on driving
+    const response = await voicePost("config", { announce: button.dataset.level });
+    if (response?.ok && voice.state) {
+      voice.state.announce = button.dataset.level;
+      voiceShowAlertLevel();
+    }
+  });
 }
 
 // The caption line opens for what was just said or heard and closes again a
@@ -2438,6 +2621,7 @@ function voiceReceive(message, ageMs, backlog) {
   if (voice.handsFree && message.kind === "hazard"
       && (voice.state?.hands_free_announce ?? "none") === "none") return;
   if (message.kind === "heard") {
+    voice.lastHeard = Math.max(voice.lastHeard, message.id);
     // Long speech arrives in pieces; show them joined until the sentence ends.
     voice.partial = message.partial ? `${voice.partial} ${message.text}`.trim() : "";
     $("voice-heard").textContent = `YOU: ${message.partial ? `${voice.partial} …` : message.text}`;
@@ -2446,19 +2630,40 @@ function voiceReceive(message, ageMs, backlog) {
   }
   voiceShowSaid(message.text, message.priority);
   if (!message.speak) return;
-  const remaining = (VOICE_SPEAK_FOR_MS[message.kind] ?? 15000) - ageMs;
+  const speakFor = message.kind === "hazard" ? cabinConfig.alert_max_age_s * 1000
+    : VOICE_SPEAK_FOR_MS[message.kind] ?? 15000;
+  const remaining = speakFor - ageMs;
   if (remaining <= 0) return;  // shown, but too old to be worth saying
-  // A newer hazard describes the present; older ones still waiting are dropped.
-  if (message.kind === "hazard") voice.queue = voice.queue.filter(item => item.kind !== "hazard");
+  // A newer hazard (or distance call-out while guiding) describes the present;
+  // older ones of its kind still waiting are dropped.
+  if (message.kind === "hazard" || message.kind === "guide")
+    voice.queue = voice.queue.filter(item => item.kind !== message.kind);
   voice.queue.push({ id: message.id, kind: message.kind, text: message.text,
-                     rank: VOICE_RANK[message.priority] ?? 0, expires: performance.now() + remaining });
+                     rank: VOICE_RANK[message.priority] ?? 0, expires: performance.now() + remaining,
+                     // the latest thing of the operator's this replies to
+                     asked: message.reply_to?.length ? Math.max(...message.reply_to) : null });
   voiceSpeakNext();
+}
+
+// The operator speaks: whatever is being said stops - a STOP included - and
+// what was waiting to be said is forgotten. The reply to what they say now is
+// the next thing spoken. (An alert that still holds is announced again by the
+// pipeline; its caption stays on screen meanwhile.)
+function voiceInterrupt() {
+  voice.queue = [];
+  if (voice.speaking) voice.speaking.cut = true;
+  voice.speaking = null;
+  voice.quietUntil = 0;
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
 }
 
 function voiceSpeakNext() {
   if (!voice.enabled || !("speechSynthesis" in window)) return;
   const now = performance.now();
-  voice.queue = voice.queue.filter(item => item.expires > now);
+  // Old news goes, and so does an answer to something the operator has since
+  // moved on from (they said more after it): only the fresh answer is spoken.
+  voice.queue = voice.queue.filter(item => item.expires > now
+                                           && !(item.asked !== null && item.asked < voice.lastHeard));
   // The browser can drop an utterance without telling us; do not wait forever.
   if (voice.speaking && !speechSynthesis.speaking && !speechSynthesis.pending
       && now - voice.speaking.startedAt > 1500) voice.speaking = null;
@@ -2466,22 +2671,30 @@ function voiceSpeakNext() {
   voice.queue.sort((a, b) => b.rank - a.rank || a.id - b.id);
   const next = voice.queue[0];
   if (voice.speaking) {
-    // Only a critical warning cuts in; its turn comes when the cancel lands.
-    if (next.rank === 3 && voice.speaking.rank < 3) speechSynthesis.cancel();
+    // A critical warning cuts in on anything less serious. And the truck keeps
+    // moving: a newer hazard announcement replaces the one still being spoken,
+    // unless that one is more serious. Its turn comes when the cancel lands.
+    const replaces = next.kind === "hazard" && voice.speaking.kind === "hazard"
+      && next.id > voice.speaking.id && next.rank >= voice.speaking.rank;
+    if ((next.rank === 3 && voice.speaking.rank < 3) || replaces) speechSynthesis.cancel();
     return;
   }
-  // Answers and cautions wait while the operator is speaking; warnings do not.
+  // Answers and cautions wait while the operator is speaking; warnings do not
+  // (unless alerts_wait_for_operator is set).
   // (Hands-free keeps the microphone open: there, only actual speech counts.)
   const operatorSpeaking = voice.talking
     && ((voice.held && !voice.handsFree) || now - voice.operatorSpokeAt < 900);
-  if (operatorSpeaking && next.rank < 2) return;
+  if (operatorSpeaking && (next.rank < 2 || cabinConfig.alerts_wait_for_operator)) return;
   voice.queue.shift();
   const utterance = new SpeechSynthesisUtterance(next.text);
   utterance.lang = "en-US";
   utterance.rate = next.rank >= 2 ? 1.15 : 1.05;
+  utterance.onstart = () => { next.audibleAt = performance.now(); };
   utterance.onend = utterance.onerror = () => {
     if (voice.speaking === next) voice.speaking = null;
-    voice.quietUntil = performance.now() + 500;  // let the room go quiet before listening again
+    // Let the room go quiet before listening again - unless the operator cut
+    // this short: then they are speaking right now.
+    if (!next.cut) voice.quietUntil = performance.now() + 500;
     voiceSpeakNext();
   };
   next.startedAt = now;
@@ -2567,21 +2780,52 @@ async function voiceSendOutbox() {
   }
 }
 
-function voiceCaptured({ talk, last, pcm }) {
-  if (!voice.enabled) return;
-  // Hands-free keeps the microphone open while the assistant talks: mute it
-  // for that time, or the assistant would hear and answer itself.
-  if (voice.handsFree && (voice.speaking || performance.now() < voice.quietUntil)) pcm = new Int16Array(pcm.length);
+function voiceLevel(pcm) {
   let energy = 0;
   for (const sample of pcm) energy += sample * sample;
-  if (pcm.length && Math.sqrt(energy / pcm.length) > 600) voice.operatorSpokeAt = performance.now();
-  if (voice.outbox.length >= VOICE_OUTBOX_LIMIT) {
-    // Nothing has been accepted for five minutes; say so instead of piling up.
-    voice.offline = "SPEECH NOT DELIVERED · MICROPHONE CLOSED";
-    voiceTalkStop();
-    return;
+  return pcm.length ? Math.sqrt(energy / pcm.length) : 0;
+}
+
+// With the microphone open (hands-free, or latched open) while the assistant
+// talks: is this the operator speaking over it? The browser's echo canceller
+// does not know the assistant's voice, so loudness has to tell: a chunk well
+// above what the assistant itself has been putting into the microphone, twice
+// in a row. -> "cut" (it is the operator), "wait" (maybe: see the next chunk)
+// or "no".
+function voiceBargeIn(level, last, now) {
+  const speaking = voice.speaking, pending = voice.bargeHold;
+  if (!speaking || voice.held || !(cabinConfig.barge_in_ratio > 0)) return "no";
+  const loud = now - (speaking.audibleAt ?? speaking.startedAt) > VOICE_BARGE_WARMUP_MS
+    && level > Math.max(cabinConfig.barge_in_level, cabinConfig.barge_in_ratio * voice.echoLevel);
+  if (loud && pending) return "cut";
+  if (loud && !last) return "wait";
+  // The assistant's own voice: remember how loud it gets (fading slowly).
+  voice.echoLevel = Math.max(level, pending?.level ?? 0, voice.echoLevel * 0.97);
+  return "no";
+}
+
+function voiceCaptured(chunk) {
+  if (!voice.enabled) return;
+  const now = performance.now();
+  const level = voiceLevel(chunk.pcm);
+  const held = voice.bargeHold;
+  const bargeIn = voiceBargeIn(level, chunk.last, now);
+  voice.bargeHold = null;
+  if (bargeIn === "wait") { voice.bargeHold = { ...chunk, level }; return; }
+  if (bargeIn === "cut") voiceInterrupt();
+  // Hands-free keeps the microphone open while the assistant talks: mute it
+  // for that time, or the assistant would hear and answer itself.
+  const muted = voice.handsFree && (voice.speaking || now < voice.quietUntil);
+  for (const { talk, last, pcm, level: heard = level } of held ? [held, chunk] : [chunk]) {
+    if (!muted && !voice.speaking && heard > 600) voice.operatorSpokeAt = now;
+    if (voice.outbox.length >= VOICE_OUTBOX_LIMIT) {
+      // Nothing has been accepted for five minutes; say so instead of piling up.
+      voice.offline = "SPEECH NOT DELIVERED · MICROPHONE CLOSED";
+      voiceTalkStop();
+      return;
+    }
+    voice.outbox.push({ talk, last, pcm: muted ? new Int16Array(pcm.length) : pcm });
   }
-  voice.outbox.push({ talk, last, pcm });
   voiceSendOutbox();
 }
 
@@ -2606,9 +2850,10 @@ async function voiceOpenMic() {
 async function voiceTalkStart() {
   if (!voice.enabled) return;
   voice.want = true;
-  // The operator is about to speak: stop talking and forget pending answers.
-  voice.queue = voice.queue.filter(item => item.rank === 3);
-  if (voice.speaking && voice.speaking.rank < 3) speechSynthesis.cancel();
+  // The operator is about to speak: stop talking - whatever it is - and forget
+  // what was waiting; the answer to what they say now comes fresh.
+  // (Hands-free opens the microphone by itself: that is nobody speaking yet.)
+  if (!voice.handsFree) voiceInterrupt();
   try {
     const mic = await voiceOpenMic();
     await mic.context.resume();
@@ -2635,9 +2880,11 @@ function voiceTalkStop() {
 }
 
 // Hold to talk; a short tap latches the microphone open until the next tap.
-// (Hands-free holds the microphone open by itself: the talk control rests.)
+// (Hands-free holds the microphone open by itself: there the talk control
+// only hushes the assistant, for when speaking over it is not picked up.)
 function voiceTalkDown() {
-  if (!voice.enabled || voice.held || voice.handsFree) return;
+  if (!voice.enabled || voice.held) return;
+  if (voice.handsFree) { voiceInterrupt(); return; }
   if (voice.latched) { voice.ignoreUp = true; voiceTalkStop(); return; }
   voice.held = true;
   voice.downAt = performance.now();
@@ -2659,6 +2906,7 @@ function setVoice(enabled) {
   if (!enabled) {
     voiceTalkStop();
     voice.queue = []; voice.outbox = []; voice.speaking = null;
+    voice.bargeHold = null; voice.echoLevel = 0;
     if ("speechSynthesis" in window) speechSynthesis.cancel();
     if (voice.mic) {
       for (const track of voice.mic.stream.getTracks()) track.stop();
@@ -2794,6 +3042,7 @@ canvas.addEventListener("webglcontextlost", (event) => {
 async function start() {
   try {
     await loadCabinConfig();
+    setFogVisibility(cabinConfig.fog_visibility_m, true);
     $("path-opacity").value = Math.round(cabinConfig.path_opacity * 100);
     $("path-opacity").dispatchEvent(new Event("input"));
     initialiseRenderer();

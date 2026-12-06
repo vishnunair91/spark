@@ -22,17 +22,39 @@ MAX_REQUEST_BYTES = 4096
 MAX_REFLECTORS = 10000
 CONTROL_TIMEOUT_S = 0.5
 TRUCK_SPEED_MPS = 7  # ~25 km/h: loaded haul truck pace; full-throttle (W) speed
-TRUCK_ACCEL_MPS2 = 1.0  # throttle ramp: standstill to full speed in 7 s
+TRUCK_ACCEL_MPS2 = 1.5  # throttle ramp: standstill to full speed in about 4.7 s
 TRUCK_BRAKE_MPS2 = 2.5  # released controls or reversed throttle: full speed to standstill in ~10 m
-TRUCK_MIN_TURN_RADIUS_M = 5  # full steering lock: the tightest arc, at low speed
-TRUCK_LATERAL_ACCEL_MPS2 = 1.0  # side force the truck takes: at speed the arc widens to speed² / this
+# Steering. How fast the heading swings with the wheel at full lock is the
+# smallest of three limits, so it is gentle at every speed:
+TRUCK_MAX_YAW_RATE_DEG_S = 12  # the heading never swings faster than this (lower = calmer steering)
+TRUCK_MIN_TURN_RADIUS_M = 8  # the tightest arc; it is what limits the swing at creeping pace
+TRUCK_LATERAL_ACCEL_MPS2 = 1.5  # side force the truck takes: limits the swing at high speed (speed² / this = radius)
+TRUCK_PIVOT_DEG_S = 6  # standing still with steering held, it turns on the spot this slowly (0 = it cannot)
 TRUCK_STEER_S = 1.0  # the steering wheel takes this long from straight to full lock
 TRUCK_STEER_RETURN_S = 0.4  # ...and this long to straighten again when released
 
 
 def turn_radius(speed_mps):
-    """Tightest turn at that speed: the steering lock, or what side force allows."""
-    return max(TRUCK_MIN_TURN_RADIUS_M, speed_mps * speed_mps / TRUCK_LATERAL_ACCEL_MPS2)
+    """Tightest turn while driving at that speed (steering at full lock)."""
+    speed = abs(speed_mps)
+    return max(TRUCK_MIN_TURN_RADIUS_M, speed * speed / TRUCK_LATERAL_ACCEL_MPS2,
+               speed / math.radians(TRUCK_MAX_YAW_RATE_DEG_S))
+
+
+def yaw_rate(forward_mps, steering):
+    """Heading change in rad/s (positive = left) for a steering position of
+    -1 (full lock right) .. 1 (full lock left) at that signed forward speed.
+
+    Driving, the truck follows the arc of turn_radius(); backing up, the same
+    wheel angle swings the heading the other way. At a standstill it turns
+    on the spot at the pivot rate, which fades out as the truck picks up
+    speed - by the speed at which the arc alone turns it that fast - so the
+    swing does not jump when it starts to roll."""
+    speed = abs(forward_mps)
+    pivot = math.radians(min(TRUCK_PIVOT_DEG_S, TRUCK_MAX_YAW_RATE_DEG_S))
+    fade_mps = pivot * TRUCK_MIN_TURN_RADIUS_M
+    standing = pivot * max(0.0, 1 - speed / fade_mps) if fade_mps > 0 else 0.0
+    return steering * (forward_mps / turn_radius(speed) + standing)
 WEB_DIRECTORY = Path(__file__).parent / "web"
 MATERIALS = ("hard", "mud", "rock", "human", "metal")
 DEFAULT_STRENGTHS = {"hard": 1.0, "mud": 0.25, "rock": 1.3, "human": 0.55, "metal": 1.5}
@@ -988,7 +1010,9 @@ class Simulator:
                     "truck": {"max_speed_mps": TRUCK_SPEED_MPS,
                               "accel_mps2": TRUCK_ACCEL_MPS2, "brake_mps2": TRUCK_BRAKE_MPS2,
                               "min_turn_radius_m": TRUCK_MIN_TURN_RADIUS_M,
-                              "lateral_accel_mps2": TRUCK_LATERAL_ACCEL_MPS2}}
+                              "lateral_accel_mps2": TRUCK_LATERAL_ACCEL_MPS2,
+                              "max_yaw_rate_deg_s": TRUCK_MAX_YAW_RATE_DEG_S,
+                              "pivot_deg_s": TRUCK_PIVOT_DEG_S}}
 
     def tuning(self):
         with self.lock:
@@ -1112,13 +1136,12 @@ class Simulator:
         new_z = ground_height(self.scenario.ground_spec, new_x, new_y) + self.mount_height
         self.radar_position = (new_x, new_y, new_z)
         self.radar_velocity = (vx, vy, (new_z - z) / dt)
-        # Steering: the wheel takes time to turn, and the truck follows an arc
-        # whose radius depends on its speed. It cannot turn on the spot, and
-        # in reverse the same wheel angle swings the heading the other way.
+        # Steering: the wheel takes time to turn, and how fast the heading
+        # then swings depends on the speed (see yaw_rate).
         straightening = abs(turn) < abs(self.steering) and turn * self.steering >= 0
         step = dt / (TRUCK_STEER_RETURN_S if straightening else TRUCK_STEER_S)
         self.steering += max(-step, min(step, turn - self.steering))
-        self.angular_velocity = self.steering * current_forward / turn_radius(abs(current_forward))
+        self.angular_velocity = yaw_rate(current_forward, self.steering)
         self.radar_yaw = (self.radar_yaw + math.degrees(self.angular_velocity) * dt + 180) % 360 - 180
         return active and any(self.controls)
 

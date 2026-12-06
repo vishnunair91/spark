@@ -350,23 +350,17 @@ function updateTracks(tracks) {
       marker.group.add(marker.arrow);
     }
     // Classifier verdict floats above the marker (makeTextSprite is hoisted).
-    // A micro-Doppler gait confirmation is independent physical evidence that
-    // this is a person - flag it explicitly.
     let labelText = track.class
       ? `${track.class.toUpperCase()} ${Math.round((track.class_confidence ?? 0) * 100)}%`
       : null;
     if (suppressed) labelText = null;  // dim markers carry no text
-    if (track.gait_confirmed) {
-      const hz = track.micro_doppler?.cadence_hz;
-      labelText = `${labelText ?? "TRACK"} · GAIT${hz ? ` ${hz.toFixed(1)}Hz` : ""}`;
-    }
     if (labelText !== marker.labelText) {
       if (marker.label) {
         marker.group.remove(marker.label);  // material is cached/shared: no dispose
         marker.label = null;
       }
       if (labelText) {
-        marker.label = makeTextSprite(labelText, track.gait_confirmed ? "#ffd166" : "#ffffff", 1.6);
+        marker.label = makeTextSprite(labelText, "#ffffff", 1.6);
         marker.label.position.set(0, 2.6, 0);
         marker.group.add(marker.label);
       }

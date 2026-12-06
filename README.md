@@ -3,9 +3,41 @@
 A detection-level POC: fixed or truck-mounted radars observe moving objects,
 articulated workers and sampled terrain. It continuously streams multiple reflection points
 per object as range, azimuth, elevation and radial velocity. NumPy vectorizes
-measurement generation and orjson encodes the high-rate stream. Both are installed
-in the included workspace-local runtime. With another Python installation, run
-`python -m pip install -r requirements.txt` first.
+measurement generation and orjson encodes the high-rate stream. Everything runs on
+the project's own Python environment in `.venv`. To create it on another machine:
+`python -m venv .venv`, then `.\.venv\Scripts\python.exe -m pip install -r requirements.txt`.
+
+## What is in this folder
+
+| Part | Files |
+| --- | --- |
+| Radar simulator and cabin view | `radar_simulator.py`, `scenarios\`, `web\index.html`, `web\app.js`, `web\style.css`, `web\cabin_config.json`, `web\textures\` |
+| Receiving the stream | `Radar.py` (receiver, world coordinates), `stream_reader.py` (example consumer) |
+| Processing pipeline | `scheduler.py` (assembles the stages), `ground_filter.py`, `terrain_map.py`, `clustering.py`, `tracker.py` with `micro_doppler.py`, `object_classifier.py` with `pointnet_classifier.py`, `tuning.py` (stage settings) |
+| Pipeline viewer and its documentation page | `viz_server.py`, `web\clusters.html`, `web\clusters.js`, `web\radar_overlay.js`, `web\pipeline.html` |
+| JARVIS, the voice assistant | `voice_assistant.py`, `radar_situation.py`, `speech_input.py`, `ollama_client.py`, `jarvis_config.json` |
+| Training the classifier | `collect_dataset.py` (simulator runs that produce labelled samples), `dataset_logger.py`, `train_classifier.py`, `train_pointnet.py`, `datasets\`, `models\` |
+| Other tools | `record_drive.py` (scripted drive for `--log-dataset`), `evaluate_accuracy.py` (detection rate against the simulator's truth), `real_data_player.py` (replays recorded mine radar data as the simulator's stream), `sim2real_scorecard.py` (grades the terrain map against lidar on those recordings) |
+| Tests | `tests\test_radar_simulator.py` |
+| Launcher | `start.ps1`, `requirements.txt` |
+
+## Processing pipeline
+
+The pipeline turns the radar stream into a terrain map, tracked objects and their
+labels. Start the simulator and the pipeline in two terminals:
+
+```powershell
+.\.venv\Scripts\python.exe radar_simulator.py --scenario openpit
+.\.venv\Scripts\python.exe scheduler.py --connect --classifier --assistant
+```
+
+`--connect` attaches to the simulator already running on 127.0.0.1:9000 (without it the
+pipeline starts a simulator of its own in the same process), `--classifier` labels
+clusters and tracks, and `--assistant` adds JARVIS. Open **http://localhost:9002/** for
+the 3D viewer and **http://localhost:9002/pipeline** for the page that explains every
+stage, gives what was measured and lets the stage settings be changed while the
+pipeline runs. The cabin's radar HUD and JARVIS, both described below, show and speak
+the same results.
 
 ## Mining-truck cabin view
 
@@ -30,8 +62,7 @@ Controls:
 | Input | Action |
 | --- | --- |
 | W / S or up / down arrows | Forward / reverse |
-| A / D | Strafe left / right |
-| Q / E or left / right arrows | Turn left / right |
+| A / D, Q / E or left / right arrows | Steer left / right (slowly on the spot when standing) |
 | Space | Brake while held |
 | R / F (or the dashboard joystick) | Tilt both front radars up / down |
 | C (or LEVEL) | Return both front radars to their starting tilt |
@@ -57,6 +88,9 @@ above ground. Negative pitch points downward; the bottom sensor is intended for
 ground/depression measurements, but this does not guarantee pothole/pit detection.
 Front sensors have 60-degree vertical FOV; sides and rear have 80 degrees. All have
 120-degree horizontal FOV with overlapping surround coverage.
+
+The `openpit` scenario has the same five mounts with ranges and fields of view of its
+own; they are set per sensor in `scenarios\openpit.json`.
 
 At 20 Hz per radar, expect **100 JSON lines/second**, not 100 simulation ticks.
 Messages from one tick share `frame_id`, `simulation_time_s`, `scenario_time_s`,
@@ -103,8 +137,8 @@ The reader's `world_coordinates(point, radar_pose)` helper is also importable.
 The final processing view should reveal measured terrain and tracked objects
 despite optical fog/night, using the same truck viewpoint. Expect a radar-derived
 map/mesh and object tracks, not an exact recovery of simulator textures, colours,
-decorative mountains or every surface. Reconstruction, classification and tracking
-are not implemented yet.
+decorative mountains or every surface. The processing pipeline (above) builds that
+map, the tracks and their labels, and the cabin's radar HUD draws them.
 
 ### Mine roads, pits and walking workers
 
@@ -127,7 +161,8 @@ Radar detections contain no object identities, classes or limb labels. Renderabl
 limb geometry is only in the separate scene/ground-truth APIs.
 
 Mining enables a simplified material return model. Each detection additionally has
-`signal_strength_rel`, calculated from its material gain and true range:
+`rcs_rel`, the material gain itself, and `signal_strength_rel`, calculated from that
+gain and the true range:
 
 ```text
 strength = material_gain / (1 + (range_m / reference_range_m)^4)
@@ -141,9 +176,12 @@ night do not affect this model.
 
 These are **relative heuristic strengths, not calibrated RCS or SNR**. Hard surfaces
 are deliberately stronger than mud at equal range for the POC; real returns depend
-on incidence angle, roughness, moisture and radar configuration. Those effects,
-specular reflections, multipath and occlusion are not simulated. Signals can pass
-through walls; do not interpret this as a physical ray-tracing simulator.
+on incidence angle, roughness, moisture and radar configuration. Those effects and
+specular reflections are not simulated. Occlusion is: a surface hides what lies behind
+it, so nothing is returned from behind a wall, a machine or a terrain crest
+(`"occlusion": false` in a scenario's `radar` block switches that off). Multipath
+ghosts are generated only where a scenario defines `multipath` mirror surfaces; none of
+the included scenarios does. Do not interpret this as a physical ray-tracing simulator.
 Legacy scenarios without `radar.return_model` keep their original four measurement
 fields and probability/noise behavior. The raw reader preserves the added strength;
 `--world` still adds only XYZ and radial velocity, with strength retained in the
@@ -211,17 +249,36 @@ previous revision; filter by revision if you need a strict tuning boundary.
   areas of the map; HUMAN/MACHINE labels are tracked objects with the classifier's
   confidence. Labels are capped in on-screen size, tracked-object labels draw over
   terrain labels, and same-class markers on one object (within 9 m for machines,
-  1.5 m for people) draw as one. A small wall patch is only called OBSTACLE once
-  each of its cells holds 150 height samples (`obstacle_min_samples`); before that
+  1.5 m for people) draw as one. A patch of tall cells is only called OBSTACLE once
+  its cells hold 150 height samples (`obstacle_min_samples`); before that
   it stays WALL, which is still shown and counted as a hazard.
+- **What becomes an OBSTACLE, and what happens to its echoes.** A compact patch of
+  cells that stands clear above what the radars see around it is an object, not
+  terrain: a parked machine, a boulder, a container, a building. The ground it stands
+  on is taken from the cells around it, because the radars usually see no ground
+  under a machine. An obstacle no larger than a haul truck (it fits 16 m by 12 m)
+  keeps its echoes: they go on to clustering and the classifier, so a parked machine
+  is tracked and labelled MACHINE. A larger one (a building, a stockpile) is an
+  obstacle on the map only: its echoes are filtered as before, so a person standing
+  beside or inside such a patch is not removed with it. Measured on the open-pit scene, truck parked at the
+  start: of the echoes of the haul truck parked 32 m away behind the road berm, 97%
+  now reach the classifier (25% before), and it is labelled machine (before:
+  structure). Limits: machines parked side by side closer than a cell (4 m) count as
+  one large obstacle and stay on the map only; a machine in a cut whose roof is level
+  with the ground beside it, or one parked against a face of its own height, is not
+  told apart from that terrain.
 - Two **path lines** show where the truck's own width will sweep, predicted from its
-  speed and yaw rate only: 40 m straight ahead (the danger zone), or an arc while
-  steering. The arc is followed only 45 degrees round the turn (`path_max_turn_deg`),
+  speed and yaw rate only: 25 m straight ahead, or an arc while steering. The arc is
+  followed only 45 degrees round the turn unless `path_max_turn_deg` says otherwise,
   so the lines do not swing far to the side during a long turn. They are drawn on the
   glass, so fog and terrain never hide them, and
   follow the radar-perceived ground where the map has a cell. The lines turn amber
-  from the first mapped wall, edge, obstacle or pit cell, or displayed track, inside
-  that corridor, and the distance to it is shown beside the speed. The distance is
+  from the first hazard under the truck's width - a mapped wall, obstacle or pit cell,
+  the place where the mapped ground falls away (EDGE), or a displayed track - and the
+  distance to it is shown beside the speed. A cell the map labels EDGE does not by
+  itself colour the lines: it is the lip, and the fall next to it may lie beside the
+  path (see "A drop-off on the path" under JARVIS; the lines and JARVIS use the same
+  rule). The distance is
   clearance from the truck's body (its foremost radar mount going forward, its
   rearmost when reversing), not from the cab. A cell first seen
   less than 3 s ago is not counted, matching the terrain tint. "No mapped hazard"
@@ -230,7 +287,7 @@ previous revision; filter by revision if you need a strict tuning boundary.
   these lines, down to hidden, when they cover too much of the view.
 - A **joystick on the dashboard** (FRONT RADARS / TILT) tilts both front radars
   together. Push it up or down with the mouse, or hold **R** / **F**: the radars tilt
-  at up to 20 degrees per second while it is pushed, and stay where they are when it
+  at up to 20 degrees per second (`tilt_rate_deg_s`) while it is pushed, and stay where they are when it
   springs back. Both get the same change, up to 45 degrees either side of their
   starting angles, so a radar trimmed by itself with the aim knob keeps its
   difference. **LEVEL** (key **C**) returns both to their starting angles.
@@ -245,14 +302,24 @@ previous revision; filter by revision if you need a strict tuning boundary.
   things show the effect: the widget reports how many returns the selected radar
   delivered in its latest frame; a cyan footprint on the ground shows where its
   field of view now lands (geometry from mount and aim on level ground, not proof
-  of detection), strongly for 6 s after a change and faintly while the radar is
-  off its starting angle; and within a few seconds the ground it stopped covering
+  of detection) while the radar is being aimed and for `aim_footprint_s` (4 s unless
+  `web/cabin_config.json` says otherwise) after, then it fades away - also when the radar stays
+  off its starting angle, which the aim panel and the tilt readout keep showing;
+  and within a few seconds the ground it stopped covering
   fades as described above. Objects only that radar could see lose their marker
   about 4 s after it turns away. The small diagram is a horizontal FOV schematic;
   it does not depict vertical coverage or occlusion. The terrain map can include
   older or interpolated data. This is a POC, not a safety system.
-- **Dense fog** is on by default. It uses distance-based optical attenuation:
-  scene contrast drops below 5% at approximately 36 metres.
+- **Dense fog** is on by default, with a visibility of 10 metres
+  (`fog_visibility_m`). It thickens with distance the way real fog does: everything
+  gets hazier the further away it is, with no clear zone and no curtain, and at the
+  visibility distance 5 % of the contrast is left. The distance is counted from where
+  the driver first sees the road over the dashboard, 7 m ahead of the eye
+  (`fog_from_m`): the cab is 4 m above the road, so counted from the eye itself the
+  windshield would be blank.
+  The **Fog density** slider in the scene panel changes it while driving, from a
+  visibility of 100 m (left) to 3 m (right); it starts at the value of
+  `web/cabin_config.json`.
 - **Night view** independently switches to a dark sky and low ambient lighting,
   with a limited-range headlight beam aligned with truck heading. Looking sideways
   does not turn the headlights. With fog on as well, distance dissolves into a dim
@@ -273,21 +340,27 @@ previous revision; filter by revision if you need a strict tuning boundary.
 These are **visual-only** conditions. They do not change radar detection generation,
 noise, range, truck controls or TCP output. This lets you demonstrate the poor
 optical cabin view while independently consuming radar data for a later reconstructed
-mine view. The cabin scene is simulator ground truth, **not** a radar reconstruction.
-No processed/reconstructed view is implemented here yet, and the POC does not model
+mine view. The cabin scene is simulator ground truth, **not** a radar reconstruction;
+the radar's own picture is the HUD overlay described above. The POC does not model
 physical weather-related radar attenuation.
 
 Driving is by keyboard. **FOG**, **HUD**, **JARVIS** and **HEY JARVIS** buttons at the
 top right of the windshield switch dense fog, the radar HUD, the voice assistant and
 its hands-free mode on and off; they mirror the checkboxes in the scene panel.
+While JARVIS announces by itself, two smaller buttons below them pick the alert level:
+**CRITICAL** (only when the truck has to stop) and **CAUTION** (also hazards further
+away in the danger zone). They set `announce` in `jarvis_config.json`, exactly as the
+pipeline page does.
 Horizontal speed is limited to 7 m/s (25.2 km/h); diagonal driving does not increase
-speed. The truck has mass: holding **W** ramps the speed up at 1.0 m/s² (7 s to full
+speed. The truck has mass: holding **W** ramps the speed up at 1.5 m/s² (about 4.7 s to full
 speed), and releasing the controls or steering the other way brakes at 2.5 m/s² (about
-10 m from full speed) instead of stopping at once. Steering follows an arc whose
-radius depends on the speed: the steering lock's radius at low speed
-(`TRUCK_MIN_TURN_RADIUS_M`, 5 m), widening above about 8 km/h to speed² divided by
-`TRUCK_LATERAL_ACCEL_MPS2` (49 m at full speed); the truck cannot turn on the spot.
-Both are constants at the top of `radar_simulator.py`. The steering wheel takes 1 s to
+10 m from full speed) instead of stopping at once. Steering is kept gentle at every
+speed: with the wheel at full lock the heading swings at no more than 12 degrees per
+second (`TRUCK_MAX_YAW_RATE_DEG_S`), so the arc widens with speed, from 8 m at
+creeping pace (`TRUCK_MIN_TURN_RADIUS_M`) to 33 m at full speed. Standing still with
+**A** or **D** held, the truck turns slowly on the spot at 6 degrees per second
+(`TRUCK_PIVOT_DEG_S`; 0 switches that off). These are constants at the top of
+`radar_simulator.py`; restart the simulator after changing one. The steering wheel takes 1 s to
 reach full lock and 0.4 s to straighten when released, so a short tap is a small
 correction. In reverse the same wheel angle swings the heading the other way, as in
 any vehicle.
@@ -341,7 +414,9 @@ Optional. Start the pipeline with `--assistant`, then switch **JARVIS** on in th
 ```
 
 JARVIS is a local language model (Ollama) that is told what a radar co-pilot would
-know, and writes everything it says itself:
+know. It words the alerts, the answers to open questions and the small talk itself;
+verdicts and distances ("can I go?", "how much room?") are spoken straight from the
+radar data, so they are exact and come at once:
 
 - **The truck**: its size (taken from the outermost radar mounts), where each radar
   sits and how it is aimed (read from the radar frames, so a re-aimed radar is
@@ -357,16 +432,64 @@ know, and writes everything it says itself:
 It speaks in two cases:
 
 - **Critical events only, by default.** Rules decide *when*: a hazard on the truck's path
-  that it can no longer stop comfortably before, the end of the mapped ground or a fall
-  in the mapped ground inside that range, or a person within 6 m of the moving truck.
+  that it can no longer stop comfortably before, or the end of the mapped ground or a fall
+  in the mapped ground inside that range.
   The range is the ground the truck covers while the alert is worded and spoken
   (`alert_lead_s`, 2 s), the operator reacts (1.5 s) and the truck brakes, plus
-  `alert_margin_m` (6 m). While the truck is speeding up, the speed it will have reached
+  `alert_margin_m` (4 m). While the truck is speeding up, the speed it will have reached
   by then is what counts, so pulling away towards a hazard is announced early. At full
-  speed (25 km/h) the range is the whole 40 m danger zone. Everything in the danger zone
+  speed (25 km/h) the range is 38 m, nearly the whole 40 m danger zone. Everything in the danger zone
   at that moment goes into **one** announcement ("Stop now, wall 15 metres ahead, and
   two more beyond it") instead of one each. Hazards the truck can still stop for are
-  not announced unless `announce` is set to `warning` or `caution`.
+  not announced unless `announce` is set to `warning` or `caution` (the **CAUTION**
+  button in the cabin sets `caution`, the **CRITICAL** button `critical`). Such an
+  announcement is worded by the model and is dropped if the model fails; only a STOP
+  is said from the data alone.
+- **At the side of the moving truck**, off its path, two things are announced at a
+  fixed distance: an object (a person, machine or moving object) nearer than
+  `side_alert_m` (3 m), and a drop-off edge nearer than `side_edge_alert_m` (3 m).
+  Something the truck has already driven past is not announced. A STOP for something
+  the truck is driving at never waits behind a side alert.
+- **What the truck is driving at comes first.** An alert leads with the nearest hazard
+  on the truck's path that is within warning distance (20 m or 7 s), not with whatever
+  is nearest. A hazard beside the truck never takes its place: both go into the same
+  STOP, the one ahead first - creeping along a drop-off towards a person gives "Stop.
+  Person 7 metres ahead. Drop-off edge 2 metres to the left." The hazard beside the
+  truck leads only when nothing on the path is that close. An alert that names two
+  hazards is said straight from the radar's figures, not worded by the model.
+  The drop-off at the side is looked for along the whole truck, from its tail to its
+  bumper, outward from each flank, and its distance is to where the ground really
+  falls below the level the truck stands on - also across the strip below a rim that
+  the radar gets no returns from. A cell the map calls an "edge" is not that place: it
+  is the flat lip, still ground to drive on, and the fall next to it may lie in another
+  direction (measuring to the lip itself gave "0 metres" with the drop 6 m away).
+  Beside a lip any real fall counts; elsewhere it has to be steep as well, so a ramp is
+  not announced. What the map calls a "wall" is anything steep: standing on the truck's
+  level it is a berm and ends the search (it stands in between); lying below it, it is
+  the face of the drop. An "edge" on top of a bank or a raised block is a wall to the
+  truck, at the side and on the path. Measured against the simulator's real ground at
+  24 stops on the open-pit haul road: at the 8 stops with the drop within about 5 m it
+  was found every time, to within 2 m (half a map cell) either way.
+- **A drop-off on the path** is where the ground under the truck really falls, not
+  where the map has an "edge" cell. That cell is the lip, and its fall may lie beside
+  the path: on a haul road down the side of a pit the lip cells reach under the truck's
+  side all the way along, and counting them gave "Stop. Drop-off edge 6 metres ahead"
+  on a clear road with the drop 3 to 4 m off to the side. So five lines along the path
+  are followed, each on its own: the truck's left side, centre and right side, and one
+  more 1 m outside each side (a side that runs along the very rim of a lip is as good
+  as over it - the cells are 4 m wide, and of ground that falls away the radar sees
+  only the top). A drop-off is named where one of them meets a face going down, lower
+  ground (after a lip any real fall, elsewhere it has to be steep as well), or mapped
+  ground that ends on a lip with nothing mapped for 6 m beyond. After a lip the
+  distance is counted from the near side of that lip cell, as the fall may begin
+  anywhere within it. A lip near the end of the checked stretch is settled by looking
+  up to 10 m further (not round a turn); nothing out there is named. Coming down from
+  a mound no truck climbs is not a drop-off. Measured on a map learned by driving the
+  open-pit haul road, against the simulator's real ground, old rule → this one:
+  along the road (510 poses) a drop-off named where none is under the truck or within
+  1 m of its sides: 34 → 3; angled 10-30 degrees off the road (816 poses): named within
+  one map cell of the real drop 52 → 59, more than a cell late 10 → 5, not named 11 → 7;
+  turned 60-90 degrees off it (408 poses): within a cell 69 → 99, late 19 → 1.
 - **A STOP stands** for as long as a hazard is in the danger zone on that side, also
   while the truck is stopped or backs away a little (the caption chip shows STOP ALERT
   STANDS). Driving at the same hazard again repeats the alert: its earlier
@@ -375,7 +498,8 @@ It speaks in two cases:
 - **At most one announcement every `announce_every_s`** (5 s). Whatever is due waits
   for that time to pass, and what is then said is the situation of that moment, its
   most serious and nearest hazard first. Only something more serious than the last
-  announcement (a STOP after a warning) is not kept waiting.
+  announcement is not kept waiting: a STOP after a warning, or a STOP for something on
+  the path after a side alert.
 - **When the operator talks to it**: hold **V** (or the TALK button) and speak; a short
   tap keeps the microphone open until the next tap. Small talk gets small talk ("Hey
   Jarvis, what's up!" → "Good morning! How can I assist you today?"); earlier exchanges
@@ -387,8 +511,8 @@ button is the hands-free mode; switching one on switches the other off, and pres
 the lit one switches the assistant off.
 
 **Hands-free (the HEY JARVIS button).** The microphone stays open; saying "Hey Jarvis"
-starts a conversation, which stays open without the wake word until 30 s pass with no
-exchange or until "Bye Jarvis". In this mode JARVIS only answers: it announces nothing
+starts a conversation, which stays open without the wake word until 15 s
+(`session_idle_s`) pass with no exchange or until "Bye Jarvis". In this mode JARVIS only answers: it announces nothing
 by itself, a STOP included (`"hands_free_announce": "critical"` lets a STOP through,
 `"all"` everything that JARVIS mode would say). The microphone is muted while JARVIS
 is speaking, so it does not hear itself.
@@ -397,45 +521,105 @@ is speaking, so it does not hear itself.
 run (`"greeting"`: `once`, `always` or `never`). Hands-free mode has no greeting of its
 own: "Hey Jarvis, what's up" gets one as its answer.
 
-**Nothing is spoken unchecked.** A small model writing freely makes mistakes, so every
-reply is compared with the radar data first, and a rejected reply goes back to the
-model with the reason (up to `answer_attempts` tries). Rejected: a number - with its
-unit - that the situation does not contain; a distance given to the wrong object or the
-wrong direction; a person, machine or terrain feature that does not exist; "nothing in
-the way" when something is; a person or machine wrongly said to be on the path; a
-promise that it is safe or clear, or permission to drive on. If no reply passes, the
-caption shows that there is no answer and nothing is said. Sentences not written by
-the model are deliberate and only ever a STOP: if the model fails or takes longer than
-`event_timeout_s` when the truck must stop, or a standing STOP has to be said again
-and its earlier wording no longer fits, the alert is built from the event's own
+**A conversation, short and brisk.** JARVIS replies to exactly what was said, the
+answer first, in a few words (`answer_max_words` 18, `alert_max_words` 12,
+`sentence_max_words` 12; a longer reply is sent back to the model to be shortened), and
+does not say "operator" (`address_operator`). What the operator said is sorted out by
+plain rules first:
+
+| The operator says | JARVIS |
+| --- | --- |
+| "Can I go?", "Am I good?", "Is it safe?", "Can I reverse?", "Should I stop?" | The radar's verdict: **"Yes. Clear for 40 metres ahead."** / **"Yes. 32 metres to the wall ahead."** / **"No. Wall 8 metres ahead, no way past."** / **"Not straight on. Obstacle 10 metres ahead. Gap on the left, 11 metres. Shall I guide you?"** / "No. Person 3 metres to the left." / "Can't tell. The ground map is not updating." One more fact follows when it matters: a tight side, or someone near. |
+| "I am moving forward now", "reversing" | The same verdict as an acknowledgement: "Copy. Clear for 40 metres behind." / "Hold on. Wall 8 metres ahead, no way past." |
+| "Why not?", "And if I reverse?", "Which way should I go?" | The reason, the other way, or both ways. |
+| "How much room do I have?", "What is on my left?", "How wide is the gap?" | The measurements: "8 metres to the wall ahead. Sides open." / "Left: 2 metres to the wall." / "Gap on the left: 11 metres. Gap on the right: at least 14 metres." |
+| "Is he moving?", "What do you see?" | The tracked people and machines: "Person 48 metres ahead, moving." |
+| "Guide me past it", "I want to drive past it carefully", or "yes" to the offer | Guiding starts (below). |
+| "Got it", "Thanks" | "Copy." / "Anytime." |
+| Anything else about the surroundings, small talk, something unclear | The model answers from the situation, or asks back ("Say again?"). |
+
+The yes is as far as the radar goes: nothing on the path for `go_room_m` (10 m; while
+moving, at least the STOP distance). JARVIS never says "safe". `word_verdicts: true`
+has the model reword these sentences (same figures, about half a second slower).
+
+**Guiding past an obstacle.** The room to manoeuvre is measured on the ground map across
+the truck's line: the clearance at each flank (to a wall, drop-off edge, pit, obstacle,
+person or machine), the narrowest free width along the way, and - where something
+stands on the path - the gap at each side of it, whether the truck fits
+(`pass_margin_m` 0.5 m spare at each side) and how far it has to move over. Nobody is
+driven round at close quarters: for a person on the path there is no way past.
+While guiding, JARVIS calls out what changes, like someone walking beside the truck:
+"Obstacle ahead, 8 metres." ... "Front 5." ... "Pit left, 1 metre." ... "Stop. Front 2."
+(from `guide_front_m` 20 m in front and `guide_side_m` 4 m at a side, at most every
+`guide_every_s` 3 s, "Stop" at `guide_stop_m` 2 m). These call-outs take the place of
+the STOP alerts, are said in Hey-Jarvis mode too, and need no wake word. Guiding ends
+on "stop guiding" / "I'm through", when nothing has been close for 8 s ("Clear now.
+Guiding off."), above `guide_max_kmh` (12 km/h, the STOP alerts take over again) or
+after standing 90 s. The figures are only as fine as the map: with its 4 m cells
+(`cell_m` of the terrain map stage) they are rounded down to the safe side by up to a
+cell, so a gap can be a few metres wider than announced - never narrower than the
+map shows.
+
+**Nothing the model writes is spoken unchecked.** A small model writing freely makes
+mistakes, so every reply is compared with the radar data first, and a rejected reply
+goes back to the model with the reason (up to `answer_attempts` tries). Rejected: a
+number - with its unit - that the situation does not contain; a distance given to the
+wrong object, the wrong direction or the wrong side; a person, machine or terrain
+feature that does not exist; "nothing in the way" or "clear" when the radar does not
+show that; something said to be moving that is not; a person or machine wrongly said
+to be on the path; "safe"; "you can go" against the radar's own verdict; a reply that
+is too long. If no reply passes, JARVIS says "Not sure I got that. Say it again?"
+rather than nothing. Sentences not written by the model are deliberate: the verdicts,
+measurements and call-outs above, and a STOP when the model fails or takes longer than
+`event_timeout_s`, or when a standing STOP has to be said again
+and its earlier wording no longer fits - then the alert is built from the event's own
 data ("Stop. Wall 15 metres ahead."), so a STOP is never lost or late.
 
-Measured with `llama3.2:3b` on 25 questions about scenes with known content: about 21
-answered correctly, the rest vague or off the point (for example a follow-up answered
-about the wrong object); the STOP announcements were right in every run. A larger model
+Measured with `llama3.2:3b` on scripted conversations over scenes with known content
+(62 exchanges): every one was answered, in 8 words on average (before: 15, with one in
+sixteen left unanswered), and the verdicts and measurements were right by construction.
+The dozen answers the model worded itself were right in those runs; it still gets a
+follow-up about the wrong object now and then. A larger model
 (`qwen3:14b`) should do better but needs about 10 GB of free memory.
 
 **Settings** are in `jarvis_config.json` and are re-read while the pipeline runs (speech
-recognition settings need a restart):
+recognition settings need a restart). The figures given in this section are the
+built-in values; a value in `jarvis_config.json` takes their place:
 
 | Key | Meaning |
 | --- | --- |
 | `model`, `ollama_url` | The Ollama chat model. It must be installed; nothing is downloaded. |
 | `temperature`, `max_tokens`, `timeout_s`, `think`, `keep_alive` | Chat parameters. |
-| `name`, `operator` | What the assistant is called (also the wake word) and how it addresses the operator. |
+| `name`, `operator`, `address_operator` | What the assistant is called (also the wake word), what the operator is called, and whether JARVIS may say that (default: never). |
+| `answer_max_words`, `alert_max_words`, `sentence_max_words` | The longest answer, announcement and single sentence, in words (18, 12, 12). |
+| `go_room_m`, `word_verdicts` | "Can I go?": the free room on the path needed for a yes (10 m); whether the model rewords verdicts and measurements (default: spoken as the data gives them). |
+| `pass_margin_m`, `room_scan_m` | Guiding: spare room wanted at each side of the truck in a gap (0.5 m); how far to each side gaps and clearances are measured (20 m). |
+| `guide_every_s`, `guide_front_m`, `guide_side_m`, `guide_stop_m` | Guiding call-outs: shortest time between two (3 s), from how close the front (20 m) and a side (4 m) are called out, and when "Stop" is called (2 m). |
+| `guide_max_kmh`, `guide_clear_s`, `guide_idle_s` | When guiding ends by itself: above this speed (12 km/h), with nothing close for this long (8 s), or standing this long (90 s). |
 | `answer_attempts`, `history_turns`, `focus` | Tries per question; earlier exchanges sent along; whether only the facts a question is about are shown to the model (helps small models). |
 | `session_idle_s`, `wake_words`, `bye_words`, `name_sounds_like` | Hands-free conversation: idle time, the words before the name, the goodbye words, and spellings the recogniser may produce for the name. |
 | `announce`, `event_timeout_s`, `danger_zone_m` | What is announced unprompted (`critical`, `warning` or `caution`), how long the model gets to word a STOP, and the length of the danger zone. |
 | `announce_every_s` | The shortest time between two announcements (5 s). |
 | `greeting`, `hands_free_announce` | When JARVIS greets (`once`, `always`, `never`), and what it says unprompted in Hey-Jarvis mode (`none`, `critical`, `all`). |
 | `path_max_turn_deg` | While steering, how far round the turn the path is checked for hazards (45). Keep it equal to the value in `web/cabin_config.json`. |
+| `alert_lead_s`, `alert_margin_m` | How early a STOP comes for a hazard ahead or behind: the time allowed for wording and speaking it (the truck keeps moving meanwhile), and the spare distance kept in front of the hazard. |
+| `side_alert_m`, `side_edge_alert_m` | How close an object, and a drop-off edge, beside the moving truck has to be to be announced (3 m each; 0 = never). |
+| `path_edge_alert_m` | 0 (default): a drop-off edge on the path is announced by stopping distance like any hazard ahead. A distance: only when nearer than that, which at speed is too late to stop. |
+| `whisper_model`, `whisper_device` | Speech recognition (restart needed). |
+
+The announcement, conversation and guiding settings can also be changed while the
+pipeline runs, on the pipeline page (`http://localhost:9002/pipeline`, section
+**JARVIS announcements and guiding**): they take
+effect at once and are written to `jarvis_config.json`, leaving its notes in place.
 
 The cabin page has its own small settings file, `web/cabin_config.json`, read when the
 page loads: `path_max_turn_deg` (how far round a turn the path lines are drawn),
 `path_smoothing_s` (how slowly they follow a steering change), `path_opacity` (where
-the Distance line opacity slider starts) and `tilt_rate_deg_s` (joystick tilt speed).
-| `alert_lead_s`, `alert_margin_m` | How early a STOP comes: the time allowed for wording and speaking it (the truck keeps moving meanwhile), and the spare distance kept in front of the hazard. |
-| `whisper_model`, `whisper_device` | Speech recognition (restart needed). |
+the Distance line opacity slider starts), `tilt_rate_deg_s` (joystick tilt speed),
+`aim_footprint_s` (how long the radar coverage footprint stays after aiming),
+`fog_from_m` and `fog_visibility_m` (the visibility in dense fog where the
+Fog density slider starts: 10 m, counted from 7 m ahead of the eye) and the
+interruption settings described below.
 
 `--assistant MODEL` overrides the model of the file; `--assistant-config PATH` names
 another file; `--whisper-model` and `--whisper-device` override the file too.
@@ -443,8 +627,35 @@ another file; `--whisper-model` and `--whisper-device` override the file too.
 Output is a caption at the bottom of the windshield plus the browser's built-in voice.
 The caption opens for what was just said or heard and shrinks back to a small status
 chip about ten seconds later, so the view stays free. A critical
-announcement interrupts whatever is being said and is spoken even while the operator
-is talking; answers wait until the operator pauses. Pressing talk silences the assistant.
+announcement interrupts whatever is being said; answers wait until the operator pauses.
+
+**The operator always has the word.** When the operator speaks, the assistant stops
+whatever it is saying - a STOP included - and what was waiting to be said is dropped;
+the next thing spoken is the answer to what they said:
+
+- **V / TALK**: the moment the key goes down. In Hey-Jarvis mode the same key just
+  hushes the assistant.
+- **Open microphone** (Hey Jarvis, or TALK tapped to latch it): by speaking over it.
+  The browser's echo canceller does not know the assistant's voice, so the cabin tells
+  the two apart by loudness: the microphone has to get `barge_in_ratio` (1.5) times
+  louder than the assistant's own voice in it, and at least `barge_in_level` (1200 of
+  32767), for half a second. The first three quarters of a second of each sentence
+  only teach how loud the assistant is. What the operator said in that half second is
+  kept and recognised. With a headset this is reliable; with loudspeakers near the
+  microphone the operator has to speak up, or use V. Raise the two values if the
+  assistant cuts itself off, lower them if it does not stop; `barge_in_ratio` 0
+  switches it off.
+- **Fresh answers**: an answer still being worded when the operator says more is not
+  spoken - the pipeline answers everything said as one reply instead (once; it does
+  not start over a second time). An answer that arrives after the operator has moved
+  on is shown in the caption but not spoken.
+- A STOP that was cut short is not lost: its caption stays, and the pipeline announces
+  it again while it holds. A **new** STOP is still spoken while the operator is
+  talking, unless `alerts_wait_for_operator` is 1 (then it waits until they finish).
+- **No stale alerts**: a newer hazard announcement cuts off an older one that is still
+  being spoken (unless the older one is more serious), and one that cannot start
+  within `alert_max_age_s` (2 s, `web/cabin_config.json`) of being raised is shown in
+  the caption but not spoken. The truck has moved on by then.
 
 Nothing the operator says is dropped along the way:
 
@@ -461,19 +672,23 @@ Nothing the operator says is dropped along the way:
   backlog the cabin is told to hold and retry rather than being dropped.
 - Questions asked while an answer is being prepared are joined into one reply.
 
-Whisper (`turbo`) runs in its own process so transcription does not slow the perception
-pipeline. Measured on this project's CPU-only setup, one `turbo` pass takes 4–6 s
-whatever the length of the clip, so expect about 6 s from the end of speech to the
-answer. `"whisper_model": "small.en"` (about 1 s per pass) or `"base.en"` (about 0.4 s)
-in `jarvis_config.json` answer much sooner and gave the same text on clear test
-speech; `turbo` is the more accurate with accents and noise. The first start with a
-model downloads it into `models/whisper` (turbo about 1.5 GB).
+Whisper runs in its own process so transcription does not slow the perception
+pipeline. On a CPU the model size decides how long the operator waits. Measured on this
+project's CPU-only PC, per utterance: `tiny.en` 0.15 s, `base.en` 0.3 s, `small.en`
+1.1 s, `turbo` 4–6 s. On 16 spoken cabin phrases (two synthetic voices) all of them
+were right in clear and in moderately noisy audio; in heavy noise `tiny.en` got 8 of
+16 right, `base.en` 11 and `small.en` 10. The default is `base.en`: expect roughly 2 s
+from the end of speech to the answer (0.7 s to notice the pause, the recogniser, then
+the chat model). Set `"whisper_model": "tiny.en"` in
+`jarvis_config.json` to save a little more, or `small.en` / `turbo` where a GPU is
+available. A model that is not in `models/whisper` yet is downloaded there on first use.
 
 The assistant is served by the pipeline viewer on port 9002, with no extra port:
 `GET /voice/messages?after=<id>` (every message newer than `id`), `POST /voice/audio`
 (16 kHz mono 16-bit PCM chunks), `POST /voice/ask` (`{"text": "..."}`, a typed
 question), `POST /voice/settings` (`{"hands_free": true}`), `POST /voice/context`
-(the cabin's fog, darkness, site and radar details) and `POST /voice/hello` (greet).
+(the cabin's fog, darkness, site and radar details), `POST /voice/hello` (greet) and
+`GET` / `POST /voice/config` (read and change the announcement settings).
 Open the cabin on `localhost` or `127.0.0.1`: browsers only allow the microphone there
 or over HTTPS.
 
@@ -495,16 +710,15 @@ In a second terminal:
 .\start.ps1 -Reader
 ```
 
-The launcher uses the workspace-local Python runtime when present; otherwise it
-uses `py` or `python`. Python 3.10+ is required. The local runtime is the official
-Python 3.13.9 Windows embeddable distribution, isolated in `.runtime\python`;
-it does not modify the system Python installation.
+The launcher uses the project's environment in `.venv` when present; otherwise it
+uses `py` or `python`, which then need the packages of `requirements.txt`.
+Python 3.10+ is required.
 
 If PowerShell blocks scripts, use the interpreter directly:
 
 ```powershell
-.\.runtime\python\python.exe .\radar_simulator.py
-.\.runtime\python\python.exe .\stream_reader.py
+.\.venv\Scripts\python.exe .\radar_simulator.py
+.\.venv\Scripts\python.exe .\stream_reader.py
 ```
 
 With your own Python installation, use `python` in place of that interpreter.
@@ -513,42 +727,38 @@ Stop either program with Ctrl+C. Start the reader only after the server is runni
 To start the simulator and process world coordinates in one Python program:
 
 ```powershell
-.\.runtime\python\python.exe .\Radar.py
+.\.venv\Scripts\python.exe .\Radar.py
 ```
 
 `Radar.py` starts a receiver thread that places frames in
-`radar.coordinates_queue` and prints each frame's world coordinates. Printing
-large frames can slow the receiver. A future processing feature can consume them:
+`radar.coordinates_queue` and prints coordinates from them. Printing
+large frames can slow the receiver. Your own code can consume them:
 
 ```python
 frame = radar.coordinates_queue.get()
 try:
-    coordinates = frame["world_detections"]
-    # Process coordinates here.
+    rows = frame["world_rows"]
+    # Process the rows here.
 finally:
     radar.coordinates_queue.task_done()
 ```
 
-Each frame includes `frame_id`, `radar_id` and a list of world detections with
-`x_m`, `y_m`, `z_m`, and `radial_velocity_mps`. The mining scenario sends a
+Each frame is the simulator's message with two additions: `world_rows`, a NumPy array
+with one row per detection (world `x`, `y`, `z` in metres, radial velocity, relative
+signal strength, relative cross-section), and `ghost_flags`, which marks multipath
+returns. The mining scenario sends a
 separate frame for each sensor. The queue retains up to 100 frames by default;
 when full, it drops the oldest and increments `radar.dropped_frames`. No
 processing consumer is started by default. Multiple consumers share the queue:
 each frame is delivered to only one consumer. Stop with Ctrl+C. Pass the same
 scenario and port options shown below if needed.
 
-`scheduler.py` converts the frames into individual coordinate records and
-places them in `frame_queue`. Each record is a list of simulation time, x, y,
-z, radial velocity and relative signal strength. A different thread can read
-records with
-`scheduler_instance.read_from_queue(timeout=0.5)`; it raises `queue.Empty` on
-timeout. After processing each record, call
-`scheduler_instance.frame_queue.task_done()`. The queue holds up to 100
-records; if it fills, it drops the oldest and increments
-`scheduler_instance.dropped_coordinates`. Multiple consumers share the queue,
-so each record goes to only one consumer. Running `scheduler.py` directly
-starts a consumer thread that prints records; imported schedulers do not start
-that consumer automatically.
+`scheduler.py` is the processing pipeline (see "Processing pipeline" above). Its
+first step places each radar frame in `frame_queue` as one batch,
+`{simulation_time_s: rows}`, with the rows described above. The queue holds up to 600
+batches; if it fills, it drops the oldest and increments `dropped_frames`. The stages
+that follow (ground filter, terrain map, clustering, tracker, classifier) and the
+consumers (viewer, dataset logger, JARVIS) are attached through hooks.
 
 Defaults:
 
@@ -576,6 +786,7 @@ Included scenarios:
 | `crossing` | A person and vehicle crossing the field of view |
 | `mixed` | Approaching vehicle, crossing person, static obstacle and ground |
 | `mining` | Mining area, terraced pit, machinery and freely driven cabin-mounted radar |
+| `openpit` | Open-pit mine: a haul road down into the pit, benches, machines and workers; the scene of the demo |
 
 Switch without disconnecting your stream consumer:
 
@@ -628,6 +839,8 @@ Radar settings:
 | `min_range_m`, `max_range_m` | `0.2`, `100` | True-distance detection limits |
 | `horizontal_fov_deg`, `vertical_fov_deg` | `120`, `60` | Full angular field of view |
 | `detection_probability` | `1` | Independent per-point detection probability |
+| `occlusion` | `true` | Surfaces hide what lies behind them |
+| `max_detections_per_frame` | absent | Most detections one radar reports per frame, shared evenly among its returns |
 | `noise.range_std_m` | `0.05` | Gaussian range noise standard deviation |
 | `noise.azimuth_std_deg` | `0.2` | Gaussian azimuth noise standard deviation |
 | `noise.elevation_std_deg` | `0.2` | Gaussian elevation noise standard deviation |
@@ -756,8 +969,9 @@ For raw stream output (suitable for capture):
 
 This is **synthetic detection data**, not a 77 GHz waveform/antenna simulation.
 Box faces, articulated limbs and terrain are sampled geometrically, with an optional
-heuristic material return model. There is no occlusion, calibrated RCS, multipath,
-resolution merging, false-alarm model or radar-specific scattering.
+heuristic material return model and first-surface occlusion. There is no calibrated
+RCS, resolution merging, false-alarm model or radar-specific scattering, and multipath
+only where a scenario defines mirror surfaces.
 It supports testing interfaces, geometry, fusion preparation, clustering, tracking
 and synthetic gait-Doppler features, not validating real-world accuracy, RF
 micro-Doppler spectra, trained classification or reliable pothole detection.
@@ -768,8 +982,10 @@ silently skipping simulation steps.
 
 ## Tests
 
+Run them from the project folder:
+
 ```powershell
-.\.runtime\python\python.exe -m unittest -v test_radar_simulator
+.\.venv\Scripts\python.exe -m unittest discover -s tests
 ```
 
 Tests cover geometry, Doppler sign, motion, FOV/range filters, ground, deterministic
@@ -777,5 +993,9 @@ resets, input validation, slow-consumer handling, live TCP pacing, HTTP switches
 truck movement, relative Doppler, terrain following, control-heartbeat expiry,
 pitched coordinate conversion, offset-induced Doppler, radar-visible walls/pits,
 analytic limb velocity, material return thresholds, atomic tuning, motion-clock
-continuity and synchronized five-radar pacing at changed rates.
+continuity and synchronized five-radar pacing at changed rates, and the pipeline: the
+scheduler, ground filter, terrain map, clustering, tracker, gait analysis, both
+classifier models, the dataset logger, pipeline tuning and JARVIS.
+One of the 140 tests fails at present and did so before the test file was moved to
+`tests\`: `CoordinateQueueTests.test_full_queue_keeps_latest_frames`.
 Integration tests bind ephemeral loopback ports, not the normal server ports.

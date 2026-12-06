@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Radar Perception Pipeline — State Flow, Algorithms &amp; Tuning</title>
+<title>Radar Perception Pipeline — Process Flow, Algorithms &amp; Tuning</title>
 <style>
   :root { --bg: #0b0e14; --card: #141a26; --line: #2a3245; --text: #dfe6f0;
           --muted: #9aa4b5; --accent: #4cc9f0; --ok: #80ed99; --warn: #ffa94d; }
@@ -18,25 +18,76 @@
   #status { text-align: center; font-size: 12px; color: var(--muted); margin: 8px 0 0; }
   #status.err { color: #ff6b6b; }
   .toolbar { display: flex; justify-content: center; gap: 12px; margin-top: 10px; }
-  main { max-width: 900px; margin: 10px auto 70px; padding: 0 16px; }
+  main { max-width: 940px; margin: 10px auto 70px; padding: 0 16px; }
 
   /* ---------- state flow diagram ---------- */
   #flowchart { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
                padding: 22px 18px; margin: 20px 0 34px; }
   #flowchart h2 { margin: 0 0 14px; font-size: 13px; letter-spacing: 2px; color: var(--accent);
                   text-align: center; font-weight: 700; }
-  .fc-row { display: flex; justify-content: center; align-items: center; gap: 10px; }
-  .fc-node { display: block; background: #0d1422; border: 1px solid #33527a; border-radius: 8px;
-             padding: 7px 14px; text-align: center; min-width: 300px; color: var(--text); }
-  .fc-node:hover { border-color: var(--accent); text-decoration: none; }
-  .fc-node b { display: block; font-size: 13px; }
-  .fc-node small { color: var(--muted); font-size: 11px; }
-  .fc-node .tag { color: var(--warn); font-size: 10px; letter-spacing: 1.4px; font-weight: 700; }
-  .fc-arrow { text-align: center; color: var(--accent); line-height: 1.1; font-size: 15px; }
-  .fc-arrow small { display: block; color: #7b8699; font-size: 10.5px; }
-  .fc-branch { color: var(--muted); font-size: 11px; border: 1px dashed var(--line);
-               border-radius: 7px; padding: 5px 10px; max-width: 200px; }
-  .fc-branch b { color: var(--ok); font-size: 11px; }
+  #fc svg { width: 100%; height: auto; display: block; }
+  #fc a:hover .fc-card { stroke: var(--accent); }
+  .fc-card { fill: #0d1422; stroke: #33527a; }
+  .fc-tag { font-size: 10px; font-weight: 700; letter-spacing: 1.2px; fill: var(--warn); }
+  .fc-title { font-size: 14px; font-weight: 600; fill: var(--text); }
+  .fc-sub { font-size: 11.5px; fill: var(--muted); }
+  .fc-line { stroke: #9aa4b5; stroke-width: 1.4; fill: none; }
+  .fc-bar { fill: var(--accent); opacity: .75; }
+  .fc-count { font-size: 12.5px; font-weight: 600; fill: var(--text); }
+  .fc-note { font-size: 11px; font-weight: 400; fill: var(--muted); }
+  .fc-legend { color: var(--muted); font-size: 11.5px; margin: 10px 0 0; text-align: center; }
+  .dash { stroke-dasharray: 4 4; }
+  .i { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .i-fill { fill: var(--accent); }
+  .i-dim { fill: #5b6577; }
+  .i-bad { fill: none; stroke: #ff6b6b; stroke-width: 2.4; stroke-linecap: round; }
+  .c1 { fill: #2f7d5b; } .c2 { fill: #b08a2e; } .c3 { fill: #8b5a3c; }
+  .c4 { fill: #d9534f; } .c5 { fill: #c06bd0; } .c6 { fill: #3d6fd0; }
+
+  /* ---------- figures ---------- */
+  .fig { margin: 14px 0 6px; background: #0d1422; border: 1px solid #1d2535; border-radius: 9px;
+         padding: 10px 12px 8px; }
+  .fig svg { width: 100%; max-width: 660px; height: auto; display: block; margin: 0 auto; }
+  .fig figcaption { color: var(--muted); font-size: 11.5px; margin-top: 6px; }
+  .fig text { font-size: 11px; fill: #c6cfdb; }
+  .fig text.h { font-size: 11px; font-weight: 700; letter-spacing: 1px; fill: #5d84bd; text-transform: uppercase; }
+  .fig text.m { fill: #8b96a8; }
+  .fig text.s { fill: var(--text); }
+  .fig text.t { font-size: 9.5px; font-weight: 700; letter-spacing: .6px; fill: #aeb8c8; }
+  .fig text.bad { fill: #ff8a8a; }
+  .fig text.tagt { font-size: 13px; font-weight: 700; fill: #0b0e14; }
+  .fig .bad path { stroke: #ff6b6b; stroke-width: 2.2; fill: none; stroke-linecap: round; }
+  .fig .pt { fill: var(--accent); }
+  .fig .gone { fill: #4a5568; }
+  .fig .noise { fill: #5b6577; }
+  .fig .k1 { fill: #4cc9f0; } .fig .k2 { fill: #ffa94d; } .fig .k3 { fill: #80ed99; }
+  .fig .hull { fill: none; stroke: #9aa4b5; stroke-width: 1.2; stroke-dasharray: 4 3; }
+  .fig .fan { fill: rgba(76, 201, 240, .10); stroke: rgba(76, 201, 240, .45); stroke-width: 1; }
+  .fig .truck { fill: #24334d; stroke: #6d83a8; stroke-width: 1.2; }
+  .fig .truckdot { fill: #6d83a8; }
+  .fig .ray { stroke: var(--accent); stroke-width: 1.4; stroke-dasharray: 5 3; }
+  .fig .arc { fill: none; stroke: #9aa4b5; stroke-width: 1.2; }
+  .fig .ax { stroke: #6b7689; stroke-width: 1.2; }
+  .fig .vel { stroke: var(--warn); stroke-width: 1.6; }
+  .fig .flow { stroke: #9aa4b5; stroke-width: 1.6; }
+  .fig .q { fill: #16324a; stroke: #2a4a66; }
+  .fig .q.old { fill: #4a1f1f; stroke: #7a2e2e; }
+  .fig .cell { stroke: #232c3d; stroke-width: 1; }
+  .fig .floor { fill: none; stroke: var(--ok); stroke-width: 2; }
+  .fig .low, .fig .top { fill: none; stroke: #ff8a8a; stroke-width: 1.2; stroke-dasharray: 5 4; }
+  .fig .ground { fill: none; stroke: #c6cfdb; stroke-width: 2; stroke-linejoin: round; }
+  .fig .path { fill: none; stroke: var(--ok); stroke-width: 2.2; }
+  .fig .coast { fill: none; stroke: var(--ok); stroke-width: 2.2; stroke-dasharray: 5 5; }
+  .fig .meas { fill: var(--accent); }
+  .fig .pred { fill: none; stroke: var(--warn); stroke-width: 1.4; }
+  .fig .gate { fill: rgba(255, 169, 77, .08); stroke: var(--warn); stroke-width: 1; stroke-dasharray: 3 3; }
+  .fig .b1 { fill: #4cc9f0; } .fig .b2 { fill: #ffa94d; } .fig .b3 { fill: #4a5568; }
+  .fig .tag { fill: var(--ok); }
+  .fig .zone { fill: rgba(255, 169, 77, .12); stroke: rgba(255, 169, 77, .5); stroke-dasharray: 5 4; }
+  .fig .edge { fill: none; stroke: #d9534f; stroke-width: 3; }
+  .fig .bubble { fill: #16324a; stroke: #2a4a66; }
+  .does { color: var(--text) !important; font-size: 14.5px !important; margin: 0 0 6px !important; }
+  .measured p { border-left: 3px solid #2e7a44; padding-left: 10px; }
 
   /* ---------- learning sections ---------- */
   section { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
@@ -44,7 +95,8 @@
   section.passive { border-style: dashed; }
   .step-tag { font-size: 10px; letter-spacing: 1.8px; color: var(--accent); font-weight: 700; }
   section h2 { margin: 3px 0 2px; font-size: 19px; font-weight: 600; }
-  .algo { color: var(--warn); font-size: 13px; margin: 0 0 12px; }
+  .algo { color: var(--warn); font-size: 13px; margin: 0 0 10px; }
+  .algo b { color: #c98a3a; font-weight: 600; }
   h3 { font-size: 12px; letter-spacing: 1.6px; color: #5d84bd; margin: 18px 0 6px;
        font-weight: 700; text-transform: uppercase; }
   section p { margin: 6px 0; color: #c6cfdb; font-size: 13.5px; }
@@ -67,7 +119,9 @@
   td.ctl small { display: block; color: #7b8699; font-size: 10px; }
   input[type=number] { width: 90px; background: #0d1320; color: var(--text);
                        border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px; }
-  input.changed { border-color: var(--warn); }
+  select { width: 90px; background: #0d1320; color: var(--text);
+           border: 1px solid var(--line); border-radius: 5px; padding: 4px 3px; }
+  input.changed, select.changed { border-color: var(--warn); }
   .actions { margin-top: 12px; display: flex; gap: 10px; align-items: center; }
   button { background: #16324a; color: #7fd4ff; border: 1px solid #2a4a66; border-radius: 6px;
            padding: 6px 14px; font-size: 12px; cursor: pointer; }
@@ -81,7 +135,8 @@
 <body>
 <header>
   <h1>RADAR PERCEPTION PIPELINE</h1>
-  <p>State flow of the whole process, what each algorithm does and why, and every tuning
+  <p>How radar echoes become a map, tracked objects and spoken warnings: the flow of the
+     whole process, the algorithm of each step and what it does, and every tuning
      parameter. Values are live from the running pipeline; edits apply to the running
      stages immediately (<a href="/">3D viewer</a> ·
      <a href="http://localhost:9001/">cabin simulator</a>).</p>
@@ -93,18 +148,30 @@
   <p id="status">loading…</p>
 </header>
 
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0 0L10 5L0 10z" fill="#9aa4b5"/></marker></defs></svg>
 <main>
   <!-- ================= STATE FLOW ================= -->
   <div id="flowchart">
-    <h2>STATE FLOW — click a stage for details</h2>
+    <h2>PROCESS FLOW — click a stage for details</h2>
     <div id="fc"></div>
+    <p class="fc-legend">Beside each arrow: what left that stage per second, measured while the truck
+      drove down the open-pit haul road at about 15 km/h (4 Dec 2026, default tuning). The
+      bar shortens as the data is reduced (logarithmic scale). Each stage below also gives
+      the figures for the parked truck. They are the record of that run: the scene's radar
+      settings (range, field of view) and the terrain map's rule for free-standing objects
+      have changed since, so a run today gives other counts. The terrain-map stage carries
+      figures measured again on 6 Dec.</p>
   </div>
   <!-- learning sections are rendered here by JS -->
   <div id="sections"></div>
-  <p class="note">Live changes are applied in memory only. <b>Save on server</b> writes them to
+  <p class="note">Live changes to the pipeline stages are applied in memory only. <b>Save on server</b> writes them to
     <code>pipeline_tuning.json</code> next to <code>scheduler.py</code>, which is picked up
     automatically on the next start (or pass <code>--tuning my_file.json</code>).
-    Radar sensor behaviour (range, FOV, noise, ghosts, mounting) is tuned in the simulator
+    The JARVIS settings are different: they are written to
+    <code>jarvis_config.json</code> as soon as they are applied.
+    Radar sensor behaviour (range, FOV, noise, mounting) is tuned in the simulator
     UI on <a href="http://localhost:9001/">port 9001 → Radar config</a>.</p>
 </main>
 
@@ -113,346 +180,624 @@
 
 /* ============================ CONTENT ============================
    Learning material per stage. `params: true` sections also render the live
-   tuning table from GET /tuning. HTML strings are trusted local content.   */
+   tuning table from GET /tuning. HTML strings are trusted local content.
+
+   The "Measured" figures come from one run (4 Dec 2026): open-pit scene,
+   default tuning, hybrid classifier; the truck parked for 30 s, then drove
+   60 s down the haul road at about 15 km/h. They are averages per one-second
+   window, given as "parked / driving".                                      */
+
+// ---- small drawing helpers for the figures --------------------------------
+function dots(points, cls, r = 2.2) {
+  return points.map(([x, y]) => `<circle class="${cls}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}"/>`).join("");
+}
+// A repeatable cloud of n points around (cx, cy).
+function cloud(cx, cy, n, sx, sy, seed) {
+  let state = seed * 9301 + 49297;
+  const next = () => { state = (state * 1103515245 + 12345) % 2147483648; return state / 2147483648; };
+  const points = [];
+  for (let i = 0; i < n; i += 1) {
+    const u = next() + next() + next() - 1.5, v = next() + next() + next() - 1.5;
+    points.push([cx + u * sx, cy + v * sy]);
+  }
+  return points;
+}
+// The arrowhead marker "ah" is defined once in the page body.
+const ARROW = "";
+
+const FIGURES = {
+  radar: `<svg viewBox="0 0 620 170" role="img" aria-label="Five radars on the truck and what one detection contains">${ARROW}
+    <path class="fan" d="M150 85 L290 25 A152 152 0 0 1 290 145 Z"/>
+    <path class="fan" d="M115 62 L60 8 A77 77 0 0 1 170 8 Z"/>
+    <path class="fan" d="M115 108 L60 162 A77 77 0 0 0 170 162 Z"/>
+    <path class="fan" d="M80 85 L10 50 A78 78 0 0 0 10 120 Z"/>
+    <rect class="truck" x="80" y="62" width="70" height="46" rx="5"/>
+    <text x="115" y="89" text-anchor="middle" class="s">truck</text>
+    ${dots(cloud(235, 80, 26, 46, 44, 3), "pt")}${dots(cloud(112, 28, 8, 28, 12, 5), "pt")}
+    ${dots(cloud(112, 142, 8, 28, 12, 7), "pt")}${dots(cloud(36, 85, 7, 14, 30, 9), "pt")}
+    <text x="344" y="162" text-anchor="end" class="m">front: two radars, one above the other</text>
+    <g transform="translate(360 0)">
+      <text x="0" y="22" class="h">One detection</text>
+      <circle class="truckdot" cx="14" cy="130" r="5"/>
+      <line class="ray" x1="14" y1="130" x2="150" y2="62"/>
+      <circle class="pt" cx="150" cy="62" r="4"/>
+      <path class="arc" d="M64 130 A50 50 0 0 0 58.7 107.6"/>
+      <line class="ax" x1="14" y1="130" x2="110" y2="130"/>
+      <text x="70" y="88" class="s" transform="rotate(-26.6 70 88)">range</text>
+      <text x="72" y="124" class="m">angles</text>
+      <line class="vel" x1="150" y1="62" x2="186" y2="44" marker-end="url(#ah)"/>
+      <text x="160" y="36" class="m">radial speed</text>
+      <text x="158" y="80" class="m">+ strength</text>
+      <text x="0" y="156" class="m">no shape, no identity: just this echo</text>
+    </g></svg>`,
+
+  scheduler: `<svg viewBox="0 0 620 190" role="img" aria-label="From the radar's own measurement to a position on the site, and the frame queue">${ARROW}
+    <text x="10" y="18" class="h">As the radar reports it</text>
+    <circle class="truckdot" cx="40" cy="100" r="5"/>
+    <line class="ax" x1="40" y1="100" x2="170" y2="100"/><text x="174" y="104" class="m">its own axis</text>
+    <line class="ray" x1="40" y1="100" x2="150" y2="48"/><circle class="pt" cx="150" cy="48" r="4"/>
+    <path class="arc" d="M84 100 A44 44 0 0 0 79.8 81.2"/>
+    <text x="86" y="62" class="s" transform="rotate(-25.3 86 62)">12 m</text><text x="92" y="94" class="m">25°</text>
+    <line class="flow" x1="235" y1="75" x2="322" y2="75" marker-end="url(#ah)"/>
+    <text x="278" y="62" text-anchor="middle" class="m">undo tilt, turn by</text>
+    <text x="278" y="94" text-anchor="middle" class="m">heading, add the</text>
+    <text x="278" y="108" text-anchor="middle" class="m">radar's position</text>
+    <text x="345" y="18" class="h">On the site</text>
+    <line class="ax" x1="355" y1="118" x2="590" y2="118" marker-end="url(#ah)"/><text x="582" y="132" class="m">x</text>
+    <line class="ax" x1="355" y1="118" x2="355" y2="28" marker-end="url(#ah)"/><text x="361" y="36" class="m">y</text>
+    <g transform="translate(430 92) rotate(-30)"><rect class="truck" x="-30" y="-12" width="52" height="24" rx="4"/></g>
+    <circle class="pt" cx="530" cy="50" r="4"/><text x="540" y="46" class="s">(86.2, 31.5)</text>
+    <line class="ray" x1="449" y1="81" x2="530" y2="50"/>
+    <text x="10" y="150" class="h">Frame queue</text>
+    ${[0, 1, 2, 3, 4, 5, 6, 7].map(i => `<rect class="q${i === 0 ? " old" : ""}" x="${120 + i * 44}" y="136" width="38" height="22" rx="3"/>`).join("")}
+    <text x="139" y="176" text-anchor="middle" class="m">oldest</text><text x="447" y="176" text-anchor="middle" class="m">newest</text>
+    <line class="flow" x1="530" y1="147" x2="486" y2="147" marker-end="url(#ah)"/><text x="536" y="151" class="m">frames in</text>
+    <text x="139" y="128" text-anchor="middle" class="bad">dropped when full</text></svg>`,
+
+  ground_filter: `<svg viewBox="0 0 620 180" role="img" aria-label="Side view: the learned ground of each cell and the band of heights that is kept">
+    ${[0, 1, 2, 3, 4, 5].map(i => `<line class="cell" x1="${40 + i * 90}" y1="14" x2="${40 + i * 90}" y2="166"/>`).join("")}
+    <path class="top" d="M40 34H310V52H400V78H490"/><text x="496" y="82" class="m">ground + max_height_m</text>
+    <path class="floor" d="M40 122H310V140H400V156H490"/><text x="496" y="150" class="s">learned ground</text>
+    <path class="low" d="M40 136H310V154H400V168H490"/><text x="496" y="170" class="m">ground − margin_m</text>
+    ${dots(cloud(175, 120, 34, 150, 5, 2), "pt")}${dots(cloud(355, 138, 12, 44, 5, 4), "pt")}${dots(cloud(445, 154, 12, 44, 5, 6), "pt")}
+    ${dots(cloud(265, 104, 12, 6, 22, 8), "pt")}<text x="278" y="100" class="m">object: kept</text>
+    <g class="bad"><path d="M146 148l10 10m0-10l-10 10M330 160l10 10m0-10l-10 10M190 16l10 10m0-10l-10 10"/></g>
+    <text x="162" y="160" class="bad">below: removed</text><text x="206" y="26" class="bad">far above: removed</text>
+    <text x="85" y="12" text-anchor="middle" class="m">one cell</text></svg>`,
+
+  terrain_map: `<svg viewBox="0 0 620 210" role="img" aria-label="Side view of terrain and the class each map cell gets">
+    <path class="ground" d="M10 120H90L150 96H200V120H230V98H258V120H330V128Q345 142 360 128V120H430V170H610"/>
+    <rect class="truck" x="278" y="96" width="32" height="24" rx="2"/>
+    ${dots(cloud(56, 104, 9, 5, 16, 4), "pt")}<text x="8" y="76" class="m">person: above</text><text x="8" y="88" class="m">the surface, kept</text>
+    ${dots(cloud(120, 108, 6, 26, 3, 9), "gone")}${dots(cloud(520, 168, 10, 70, 3, 11), "gone")}
+    <text x="470" y="158" class="m">on the surface: removed</text>
+    ${[["DRIVABLE", 10, 80, "c1"], ["SLOPE", 90, 60, "c2"], ["DRIVABLE", 150, 50, "c1"], ["WALL", 200, 58, "c3"],
+       ["OBSTACLE", 258, 72, "c5"], ["PIT", 330, 30, "c6"], ["EDGE", 360, 70, "c4"], ["DRIVABLE", 430, 180, "c1"]]
+      .map(([name, x, w, cls]) => `<rect class="${cls}" x="${x}" y="182" width="${w - 2}" height="14" rx="2"/>` +
+        `<text x="${x + w / 2}" y="${name === "PIT" ? 178 : 207}" text-anchor="middle" class="t">${name}</text>`).join("")}
+    <text x="150" y="86" text-anchor="middle" class="m">ramp</text><text x="229" y="90" text-anchor="middle" class="m">berm</text>
+    <text x="294" y="88" text-anchor="middle" class="m">machine</text><text x="345" y="112" text-anchor="middle" class="m">pothole</text>
+    <text x="395" y="112" text-anchor="middle" class="m">flat lip</text><text x="446" y="146" class="m">drop</text></svg>`,
+
+  clustering: `<svg viewBox="0 0 620 170" role="img" aria-label="Points grouped into clusters, the rest left as noise; and how speed separates a walker from a wall">
+    <text x="10" y="16" class="h">One window of points</text>
+    ${dots(cloud(80, 70, 30, 22, 16, 1), "k1")}${dots(cloud(190, 110, 24, 16, 20, 2), "k2")}${dots(cloud(245, 50, 16, 14, 10, 3), "k3")}
+    ${dots(cloud(160, 85, 22, 150, 70, 12), "noise", 1.8)}
+    <ellipse class="hull" cx="80" cy="70" rx="40" ry="30"/><ellipse class="hull" cx="190" cy="110" rx="30" ry="36"/>
+    <ellipse class="hull" cx="245" cy="50" rx="27" ry="20"/>
+    <text x="80" y="118" text-anchor="middle" class="m">cluster</text><text x="14" y="160" class="m">grey: too sparse, left as noise</text>
+    <line class="cell" x1="318" y1="10" x2="318" y2="164"/>
+    <text x="336" y="16" class="h">Speed as a fourth dimension</text>
+    <line class="ax" x1="350" y1="140" x2="600" y2="140"/><text x="560" y="156" class="m">position</text>
+    <line class="ax" x1="350" y1="140" x2="350" y2="30"/><text x="356" y="38" class="m">radial speed</text>
+    ${dots(cloud(470, 132, 40, 120, 5, 6), "k2")}${dots(cloud(470, 70, 16, 18, 8, 7), "k1")}
+    <text x="500" y="74" class="m">walker</text><text x="540" y="122" class="m">wall behind</text></svg>`,
+
+  tracker: `<svg viewBox="0 0 620 180" role="img" aria-label="A track over six windows: prediction, measurement, smoothed path, a missed window">${ARROW}
+    <path class="path" d="M40 120C120 112 180 92 250 78S390 52 470 46"/>
+    <path class="coast" d="M470 46C510 43 540 41 580 39"/>
+    ${[[40, 124], [112, 104], [180, 96], [252, 74], [324, 68], [398, 50]].map(([x, y], i) =>
+      `<circle class="meas" cx="${x}" cy="${y}" r="4.5"/><text x="${x}" y="150" text-anchor="middle" class="m">${i ? i + 1 : "window 1"}</text>`).join("")}
+    ${[[112, 114], [180, 92], [252, 80], [324, 62], [398, 54], [470, 46]].map(([x, y]) => `<circle class="pred" cx="${x}" cy="${y}" r="7"/>`).join("")}
+    <ellipse class="gate" cx="324" cy="62" rx="26" ry="18"/><text x="236" y="26" class="m">gate: how far a cluster may</text><text x="236" y="39" class="m">lie from the prediction</text>
+    <text x="470" y="150" text-anchor="middle" class="m">7</text><text x="470" y="30" text-anchor="middle" class="bad">no cluster:</text>
+    <text x="470" y="72" text-anchor="middle" class="bad">coasting</text>
+    <circle class="meas" cx="20" cy="170" r="4"/><text x="30" y="174" class="m">cluster centre</text>
+    <circle class="pred" cx="140" cy="170" r="6"/><text x="152" y="174" class="m">predicted</text>
+    <line class="path" x1="230" y1="170" x2="258" y2="170"/><text x="264" y="174" class="m">smoothed track</text>
+    <text x="382" y="174" class="s">confirmed from window 3</text></svg>`,
+
+  classifier: `<svg viewBox="0 0 620 170" role="img" aria-label="Noisy labels per window are fused into one steady label per track">${ARROW}
+    <text x="10" y="16" class="h">Each window: a guess with shares</text>
+    ${[[0.55, 0.25], [0.3, 0.5], [0.7, 0.15], [0.6, 0.1], [0.45, 0.4], [0.75, 0.1]].map(([human, machine], i) => {
+      const x = 20 + i * 44, h = 90;
+      return `<rect class="b1" x="${x}" y="${30 + h * (1 - human)}" width="30" height="${h * human}"/>` +
+             `<rect class="b2" x="${x}" y="${30 + h * (1 - human - machine)}" width="30" height="${h * machine}"/>` +
+             `<rect class="b3" x="${x}" y="30" width="30" height="${h * (1 - human - machine)}"/>` +
+             `<text x="${x + 15}" y="136" text-anchor="middle" class="m">${i + 1}</text>`;
+    }).join("")}
+    <text x="10" y="156" class="m">window</text>
+    <line class="flow" x1="296" y1="76" x2="356" y2="76" marker-end="url(#ah)"/>
+    <text x="326" y="62" text-anchor="middle" class="m">add up, older</text><text x="326" y="96" text-anchor="middle" class="m">windows fade</text>
+    <text x="380" y="16" class="h">The track's label</text>
+    <rect class="b1" x="380" y="34" width="150" height="20"/><text x="536" y="49" class="s">human</text>
+    <rect class="b2" x="380" y="60" width="58" height="20"/><text x="444" y="75" class="s">machine</text>
+    <rect class="b3" x="380" y="86" width="30" height="20"/><text x="416" y="101" class="s">rock, other</text>
+    <rect class="tag" x="380" y="120" width="120" height="30" rx="6"/><text x="440" y="140" text-anchor="middle" class="tagt">HUMAN 63%</text></svg>`,
+
+  voice: `<svg viewBox="0 0 620 180" role="img" aria-label="Top view: the danger zone ahead of the truck, the checks at its sides, and what JARVIS says">${ARROW}
+    <rect class="zone" x="150" y="62" width="330" height="56"/>
+    <text x="356" y="134" class="m">danger zone: the strip the truck is about to drive over</text>
+    <rect class="truck" x="70" y="62" width="80" height="56" rx="6"/><text x="110" y="94" text-anchor="middle" class="s">truck</text>
+    <rect class="c3" x="330" y="40" width="16" height="100"/><text x="338" y="156" text-anchor="middle" class="t">WALL</text>
+    <line class="vel" x1="152" y1="90" x2="328" y2="90" marker-end="url(#ah)" marker-start="url(#ah)"/><text x="240" y="84" text-anchor="middle" class="s">8 m</text>
+    <path class="edge" d="M20 150H200"/><text x="24" y="166" class="t">DROP-OFF</text>
+    <line class="vel" x1="110" y1="120" x2="110" y2="148" marker-end="url(#ah)" marker-start="url(#ah)"/><text x="118" y="138" class="s">2 m</text>
+    <path class="bubble" d="M410 8h196a8 8 0 0 1 8 8v40a8 8 0 0 1-8 8H450l-16 14 4-14h-28a8 8 0 0 1-8-8V16a8 8 0 0 1 8-8z"/>
+    <text x="508" y="32" text-anchor="middle" class="s">"Stop. Wall 8 metres</text><text x="508" y="50" text-anchor="middle" class="s">ahead."</text></svg>`,
+};
 
 const SECTIONS = [
   {
-    short: "Five-sensor simulator / real mine recordings", id: "radar", step: "STEP 1", title: "Radar stream", params: false,
-    algorithm: "Five-sensor radar simulator (or real mine recordings via real_data_player.py)",
-    io: "out → TCP JSON frames {radar_id, radar_pose, detections[range, azimuth, elevation, doppler, snr]} @ 20 Hz",
+    short: "Five radars send their echoes 20 times a second", id: "radar", step: "STEP 1", title: "Radar stream", params: false,
+    algorithm: "No algorithm: this is the raw measurement (five-radar simulator, or real mine recordings)",
+    does: "Delivers the only thing the pipeline ever sees of the world: single radar echoes.",
+    io: "out → frames over TCP {radar_id, radar_pose, detections[range, azimuth, elevation, radial_velocity, strength, rcs]}",
+    figure: FIGURES.radar,
+    caption: "Left: where the five radars look. Right: what one detection is made of.",
     what: `
-      <p>The pipeline consumes a stream of <b>radar detections</b>. Each detection is a
-      single echo: how far away it was (<i>range</i>), in which direction (<i>azimuth</i>,
-      <i>elevation</i>), how fast it moved along the beam (<i>radial velocity</i> — the
-      Doppler measurement) and how strong the echo was (<i>SNR</i>). A radar never sees
-      "objects" — only these points, several thousand per second, mixed with noise and
-      <b>multipath ghosts</b> (echoes that bounced off reflective surfaces and appear where
-      nothing exists).</p>
-      <p>In simulation the five sensors (front top/bottom, left, right, rear) are mounted on
-      the haul truck and follow its pose. The simulator is physically honest about
-      <b>occlusion</b>: for every azimuth sector it tracks the elevation horizon of the
-      nearest reflectors, so radar waves do not penetrate walls, machines or pit rims —
-      anything behind a solid surface is shadowed, exactly as a real radar would see it.
-      The same TCP protocol is produced by
-      <code>real_data_player.py</code> from the Kvarntorp mine dataset, so the whole pipeline
-      runs unmodified on real underground radar data.</p>`,
-    why: `<p>Everything downstream exists to answer one question from these raw points:
-      <b>"what is around the truck, and is any of it about to be hit?"</b></p>`,
+      <p>A radar does not see objects. It reports <b>detections</b>: for each echo how far away
+      it was (<i>range</i>), in which direction (<i>azimuth</i> and <i>elevation</i>), how fast
+      the reflecting surface moves towards or away from the radar (<i>radial velocity</i>,
+      from the Doppler shift) and how strong the echo was. Most echoes come from the ground
+      and from walls.</p>
+      <p>Five radars are mounted on the truck (two at the front, one above the other, and one
+      each left, right and rear) and move with it. Every frame also carries the pose of the
+      radar that produced it, which STEP 2 needs.</p>
+      <p>The simulator respects <b>occlusion</b>: a surface hides what lies behind it, so
+      nothing is reported from behind a wall or from the face below a rim. The same frame
+      format is produced by <code>real_data_player.py</code> from recorded mine data, so the
+      pipeline runs unchanged on recordings.</p>
+      <p><b>Ghosts.</b> The simulator can add multipath ghosts (echoes mirrored by a
+      reflecting surface, placed where nothing is) when a scene defines mirror surfaces.
+      None of the five scenes shipped does, so the stream contains no ghosts at present.</p>`,
+    measured: `<p>80 to 100 frames and about 24,300 / 33,500 detections per second.</p>`,
+    why: `<p>Everything downstream exists to answer one question from these echoes:
+      <b>what is around the truck, and is any of it about to be hit?</b></p>`,
   },
   {
-    short: "World projection + bounded frame queue", id: "scheduler", step: "STEP 2", title: "Scheduler — world projection + frame queue",
+    short: "Every echo gets a fixed position on the site", id: "scheduler", step: "STEP 2", title: "Scheduler: site coordinates + frame queue",
     params: false,
-    algorithm: "Sensor→world coordinate transform, stream merge, bounded queue",
-    io: "out → rows [t, x, y, z, radial_v, snr] on frame_queue · hooks: pose / points / scenario-change",
+    algorithm: "Coordinate transform (spherical → Cartesian, rotate by tilt and heading, translate) + bounded queues that drop the oldest",
+    does: "Turns \"12 m away at 25° from this radar\" into a position on the site, and hands the frames on without ever falling behind.",
+    io: "out → one batch per frame on frame_queue: {time: [[x, y, z, radial_v, strength, rcs], ...]} · hooks: pose, radar mount, raw points, scene change",
+    figure: FIGURES.scheduler,
+    caption: "Top: the same echo, first relative to the radar, then as a position on the site. Bottom: when the queue is full, the oldest frame is given up.",
     what: `
-      <p>Each sensor reports detections in its own spherical frame. The scheduler uses the
-      sensor's mounted pose (position + yaw/pitch on the moving truck) to project every
-      detection into <b>world coordinates</b> (x forward, y left, z up), then merges all five
-      sensors into one time-ordered stream of rows <code>[t, x, y, z, v, snr]</code>.</p>
-      <p>A bounded queue decouples the radar rate from processing speed: under overload the
-      <i>oldest</i> frames are dropped first, so the pipeline always works on fresh data and
-      can never fall behind reality — a hard requirement for collision avoidance.</p>
-      <p>It also watches the stream's <code>scenario_epoch</code>: when the world changes
-      (scenario switch), every learned stage (ground model, terrain map, tracks, window) is
-      reset so two different worlds are never merged into one map.</p>`,
-    why: `<p>All later stages can reason in one common metric frame and trust that a point's
-      position already accounts for where the truck and the sensor were at that moment.</p>`,
-  },
-  {
-    short: "Self-calibrating percentile ground model", id: "ground_filter", step: "STEP 3", title: "Ground filter", params: true,
-    algorithm: "Self-calibrating per-cell ground model — robust percentile estimation",
-    io: "in → rows [t,x,y,z,v,snr] · out → same rows minus below-ground ghosts and overhead clutter",
-    what: `
-      <p>Multipath ghosts often appear <b>below the ground surface</b> (the echo's path via a
-      reflection is longer, so the target is placed too deep). Real ground obviously cannot
-      be seen from below — but to exploit that, the filter first has to know where the
-      ground <i>is</i>, without any map or truth data.</p>
-      <h3>How it works</h3>
       <ol>
-        <li>The world is divided into a grid (<code>cell_m</code>). Every cell keeps the most
-            recent height observations that fell into it (<code>window_s</code>,
-            capped at <code>per_cell_cap</code>).</li>
-        <li>The cell's ground height is estimated as a <b>low percentile</b>
-            (<code>percentile</code>, default 5%) of those heights. A percentile — unlike a
-            mean — is <i>robust</i>: points on top of machines, people or berms barely move
-            it, because most returns a cell collects over time really are ground.</li>
-        <li>Each incoming point is tested against an acceptance band:
-            deeper than <code>ground − margin_m</code> → discarded as a below-ground ghost;
-            higher than <code>ground + max_height_m</code> → discarded as overhead clutter.</li>
-        <li>A <b>slope constraint</b> (<code>max_slope_deg</code>) stops the model itself from
-            being poisoned: a cell's estimate may not drop faster relative to its neighbours
-            than the steepest credible slope, so a cluster of deep ghosts cannot drag the
-            learned ground down after them.</li>
-        <li><b>Fail-open:</b> a cell with fewer than <code>min_samples</code> observations
-            filters nothing. When unsure, let everything through — losing a real obstacle is
-            worse than keeping a ghost.</li>
+        <li><b>Angles to distances.</b> Range and the two angles become forward, left and up
+            distances from the radar.</li>
+        <li><b>Rotate.</b> The radar's tilt (pitch) and heading (yaw) are undone, so the
+            point is expressed along the site's axes.</li>
+        <li><b>Shift.</b> The radar's own position on the site is added. The truck's position
+            and heading are already part of that pose, so the result does not depend on
+            where the truck was or which radar saw the point.</li>
+        <li><b>Queue.</b> Frames wait in two bounded queues (100 frames at the receiver, 600
+            in the scheduler). If processing is slower than the radars, the <i>oldest</i>
+            frame is dropped, so the pipeline always works on what is true now.</li>
+        <li><b>Scene change.</b> When the stream reports another scene, everything learned
+            (ground model, map, tracks, the current window) is reset, so two different
+            worlds are never mixed into one map.</li>
       </ol>
-      <p>The remaining knobs (<code>refresh_interval_s</code>, <code>learn_interval_s</code>,
-      <code>learn_cap_per_batch</code>) are pure performance throttles: ground changes
-      slowly, so estimates don't need recomputing at 20 Hz. They bought a 21× speed-up with
-      no measurable accuracy cost.</p>`,
-    why: `<p>Measured on the openpit scene: ~91% of multipath ghost points are removed while
-      real returns pass untouched. Clustering and tracking downstream see far less garbage,
-      which directly reduces false tracks.</p>`,
+      <p>Radial velocity and strength are carried along unchanged. The conversion runs as
+      each frame arrives (<code>Radar.py</code>); the scheduler then queues the frames and
+      feeds the hooks that the viewer, the cabin and JARVIS listen to.</p>`,
+    measured: `<p>No frame was dropped by either queue in the measured run.</p>`,
+    why: `<p>Only in fixed coordinates can echoes from five radars and from different moments
+      be laid on top of each other: the same patch of ground lands in the same map cell
+      every time, and one object seen by two radars becomes one group of points.</p>`,
   },
   {
-    short: "Static-structure map + residual subtraction", id: "terrain_map", step: "STEP 3b + 3c", title: "Terrain map + residual subtraction",
+    short: "Learns the ground level; drops what lies under or far over it", id: "ground_filter", step: "STEP 3", title: "Ground filter", params: true,
+    algorithm: "Per-cell ground height from a low percentile of recent heights, with a slope limit between neighbouring cells",
+    does: "Learns from the points themselves how high the ground is in every grid cell, and removes points that lie clearly below it or far above it.",
+    io: "in → rows [t, x, y, z, v, strength] · out → the same rows without those outside the height band",
+    figure: FIGURES.ground_filter,
+    caption: "Side view. Each cell learns its own ground level; a point is kept when it lies inside the band around it.",
+    what: `
+      <ol>
+        <li>The site is divided into square cells (<code>cell_m</code>). Each cell remembers
+            the heights of the points that fell into it during the last
+            <code>window_s</code> seconds (at most <code>per_cell_cap</code>).</li>
+        <li>The cell's <b>ground level</b> is a low percentile of those heights
+            (<code>percentile</code>, 5 %). A percentile is not pulled up by the few
+            points on top of a machine or a person, as an average would be.</li>
+        <li><b>Slope limit.</b> A cell's ground may not lie more than a
+            <code>max_slope_deg</code> slope below its highest neighbour (3.4 m per 4 m cell
+            at 40°). This stops a patch of false low points from dragging the learned
+            ground down.</li>
+        <li><b>The band.</b> A point lower than <code>ground − margin_m</code> or higher than
+            <code>ground + max_height_m</code> is removed. Everything else passes.</li>
+        <li><b>When in doubt, keep.</b> A cell with fewer than <code>min_samples</code>
+            heights filters nothing.</li>
+      </ol>
+      <p><code>refresh_interval_s</code>, <code>learn_interval_s</code> and
+      <code>learn_cap_per_batch</code> only limit how often a cell is updated; the ground
+      changes slowly.</p>
+      <p><b>What it was built for.</b> Multipath ghosts tend to appear below the ground,
+      and this band removes them. With no ghosts in the shipped scenes (STEP 1), that job
+      does not arise at present.</p>`,
+    measured: `
+      <p>Removed 1.6 % / 3.5 % of the points, all of them as "below the ground", none as
+      "far above".</p>
+      <p>What those points were, checked on a sample of about 4,300 against the simulator's
+      real terrain: roughly 7 in 10 were real ground (within 1 m of the true surface),
+      3 in 10 lay more than 1 m above it, and fewer than 1 in 100 lay below the real
+      ground. So in these scenes the filter removes real echoes, not false ones. The rule
+      that allows it: the floor of a cell is the higher of its own 5 % level and the slope
+      limit from its highest neighbour, so at the foot of a step taller than 3.4 m the
+      floor lies above the real ground. <code>--no-ground-filter</code> runs the pipeline
+      without this stage for comparison.</p>`,
+    why: `<p>A point below the ground cannot be a real object, and removing such points
+      before clustering keeps them from becoming false objects. That matters on real radar
+      data and in scenes with ghosts.</p>`,
+  },
+  {
+    short: "Builds the ground map, then removes what the map explains", id: "terrain_map", step: "STEP 3b + 3c", title: "Terrain map + map subtraction",
     params: true,
-    algorithm: "Static-structure grid map (drivable / slope / wall / edge / obstacle) "
-               + "+ map-residual subtraction with an ego-compensated Doppler guard",
-    io: "in → cleaned rows · out → map cells for the viewer + only map-unexplained rows for clustering",
+    algorithm: "Grid map classified by rules on per-cell height statistics (5 % and 95 % levels) + background subtraction with a Doppler guard",
+    does: "Learns the static world as a grid of cells, names each cell (drivable, slope, wall, edge, obstacle, pit), and then removes every point the map already explains, so that only possible objects go on.",
+    io: "in → filtered rows · out → a map snapshot every publish_interval_s (cells [x, y, ground, class]) + the rows the map cannot explain",
+    figure: FIGURES.terrain_map,
+    caption: "Side view of a stretch of ground and the class each cell gets. Dimmed points lie on the learned surface and are removed; the points of the person stand above it and go on.",
     what: `
-      <p>The static world — pit walls, benches, berms, drop-offs — is itself safety-relevant
-      and also 95%+ of all radar returns. This stage learns it, classifies it for the
-      operator's contour map, and then <b>subtracts</b> it from the stream so that the later
-      stages only ever see what the map <i>cannot explain</i>: objects.</p>
-      <h3>Map building & classification (3b)</h3>
+      <h3>3b · Building and classifying the map</h3>
       <ol>
-        <li>Like the ground filter, a grid accumulates height observations per cell
-            (<code>cell_m</code>, <code>per_cell_cap</code>); a cell participates once it has
-            <code>min_samples</code> points.</li>
-        <li>Each cell is classified from its height distribution and its neighbours:
-            <b>DRIVABLE</b> — flat; <b>SLOPE</b> — grade above <code>slope_deg</code>;
-            <b>WALL</b> — vertical span over <code>wall_height_m</code> <i>and</i> grade over
-            <code>wall_slope_deg</code> (the span rule keeps smooth steep ramps from
-            becoming walls); <b>EDGE</b> — a flat cell (span under <code>flat_span_m</code>,
-            the "flat lip" rule that kills speckle) next to a drop of more than
-            <code>edge_drop_m</code>.</li>
-        <li><b>OBSTACLE promotion:</b> a compact island of WALL cells
-            (8-connected, at most <code>obstacle_max_cells</code>) that is mostly surrounded
-            by drivable ground and rises at least <code>obstacle_rise_m</code> above <i>all</i>
-            its bordering ground is re-labelled OBSTACLE — the signature of a parked machine
-            or boulder rather than a pit wall.</li>
-        <li><b>RCS split (machine parked against a wall):</b> a machine touching a wall
-            merges into one big WALL component, so the geometric promotion above cannot
-            fire. But metal machinery is a corner reflector — its radar cross-section is
-            far larger than rock. Inside a large WALL component, cells whose mean RCS is
-            at least <code>obstacle_snr_ratio</code> × the component's median are
-            re-labelled OBSTACLE. When the radar reports no RCS (e.g. the Kvarntorp
-            recordings), raw echo strength is used instead against a <i>local</i> median,
-            since received power falls with range.</li>
-        <li><b>PIT (pothole) detection:</b> a negative obstacle too shallow for the EDGE rule
-            still swallows a wheel. A cell whose learned floor lies at least
-            <code>pit_min_depth_m</code> below the median ground of its observed
-            surroundings (5×5 neighborhood, at least <code>pit_min_neighbors</code>
-            reference cells; median, not minimum, so the pit's own sloped banks cannot
-            mask the basin) is flagged PIT. The map label shows the <i>calculated depth</i>
-            (region floor vs. bordering ground). The Doppler guard is void below ground
-            level everywhere: multipath mirror ghosts carry convincing Doppler but live
-            below the surface, where nothing real moves — this keeps them from becoming
-            fake tracks.</li>
+        <li>Each cell (<code>cell_m</code>) collects heights (<code>per_cell_cap</code>) and
+            takes part once it has <code>min_samples</code>. Two numbers describe it: its
+            <b>ground</b> (5 % level) and its <b>top</b> (95 % level). Their difference is
+            the cell's <i>span</i>; the height step to its eight neighbours gives its
+            <i>grade</i>.</li>
+        <li>Rules, applied in this order:
+          <ul>
+            <li><b>EDGE</b>: a flat cell (span under <code>flat_span_m</code>) with a
+                neighbour at least <code>edge_drop_m</code> lower. It is the lip beside a
+                drop, not the drop itself.</li>
+            <li><b>WALL</b>: span larger than <code>wall_height_m</code> and larger than a
+                smooth slope of that grade would show, <i>or</i> grade steeper than
+                <code>wall_slope_deg</code>. Anything steep counts, also a face going
+                down.</li>
+            <li><b>SLOPE</b>: grade above <code>slope_deg</code>.</li>
+            <li><b>DRIVABLE</b>: everything else.</li>
+          </ul></li>
+        <li><b>OBSTACLE.</b> Something that stands on the terrain: a parked machine, a
+            boulder, a container, a building. Often the radars see no ground at all in
+            its cells (the object hides it), so it is found from the tops:
+          <ul>
+            <li>Cells that stand out above the ground next to them are collected into a
+                patch, highest cell first, together with the neighbours whose tops reach
+                within <code>obstacle_rise_m</code> of it and the cells that carry on
+                level from there. That keeps a 7 m truck apart from the 3 m berm it is
+                parked behind, and keeps a berm that runs down a graded road one long
+                berm. A cell level with flat ground beside it is the lip of that
+                ground and does not count.</li>
+            <li>The patch is an object when it is compact (at most
+                <code>obstacle_max_cells</code>, about as wide as long), well observed
+                (<code>obstacle_min_samples</code> heights per cell, in the median), and
+                at least three quarters of what is seen around it lies
+                <code>obstacle_rise_m</code> below its top. A piece of a bench face
+                fails that: the terrace behind it is as high as it is.</li>
+            <li>An object that has stood free for 3 s is remembered: it stays an
+                object while its cells do not change and at least half of what is seen
+                around it lies below it, also when terrain is mapped beside it
+                later.</li>
+            <li>The ground the object stands on is the median ground of the cells
+                around it.</li>
+          </ul></li>
+        <li><b>A machine parked against a wall</b> merges into a long WALL chain. Metal
+            reflects more strongly than rock: a well-observed cell in such a chain whose
+            mean echo strength is <code>obstacle_snr_ratio</code> times the median of the
+            chain cells around it (within 6 cells) becomes OBSTACLE.</li>
+        <li><b>PIT.</b> A cell that is no wall, edge or obstacle, with observed ground in
+            all four directions that rises above it, and whose ground lies at least
+            <code>pit_min_depth_m</code> below the median of that surrounding ground. All
+            four sides must rise: that separates a pothole from the foot of a terrace.</li>
       </ol>
-      <h3>Residual subtraction (3c)</h3>
+      <h3>3c · Removing what the map explains</h3>
       <ol>
-        <li>From the same data the map learns a <b>static surface height</b> per cell —
-            clamped to the <i>top</i> for SLOPE/WALL cells, but to the <i>ground</i> for flat
-            and OBSTACLE cells, so a standing person is never absorbed into the surface.</li>
-        <li>An incoming point within <code>residual_margin_m</code> of that surface is
-            "explained by the map" and removed before clustering.</li>
-        <li><b>Doppler guard:</b> the point's radial velocity is compensated for the truck's
-            own motion (<code>v − v<sub>ego</sub>·r̂</code>). Anything still moving faster than
-            <code>residual_doppler_mps</code> always survives — a person walking right beside
-            a berm cannot be erased by the wall behind them.</li>
-        <li>Fail-open again: unknown cells, or any cell before its first snapshot, pass
-            everything.</li>
+        <li>Every cell gets a <b>surface height</b>: its top for SLOPE and WALL cells (so
+            faces and berms vanish completely), its ground for flat cells (so a person
+            standing on the road is never learned into the map). For an OBSTACLE no
+            larger than a haul truck (it fits 4 by 3 cells) it is the ground the object
+            stands on: a parked machine keeps its echoes and goes on to be clustered
+            and classified. A larger OBSTACLE (a building, a stockpile) is a hazard on the
+            map; its cells are filtered as they were before it was called an obstacle
+            (wall and slope cells up to their top, flat cells from their ground), so
+            nothing more is removed than without it. A cell of such a patch that is lower
+            than <code>wall_height_m</code> (a person standing beside a container) keeps
+            its own class.</li>
+        <li>A point not higher than <code>residual_margin_m</code> above that surface is
+            explained by the map and removed.</li>
+        <li><b>Doppler guard.</b> For a point that does not move, the radial velocity is
+            fully determined by the truck's own motion. A point that deviates from that by
+            more than <code>residual_doppler_mps</code> (plus an allowance that grows with
+            the truck's speed) is moving and is always kept, even inside a WALL cell: a
+            person walking beside a berm is not erased with it. The guard does not apply
+            below the ground.</li>
+        <li><b>When in doubt, keep.</b> Points in cells the map does not know yet pass.</li>
       </ol>`,
-    why: `<p>Measured effect: clusters per window dropped from ~80 (mostly terrain fragments)
-      to 3–4 actual object candidates, and distant small objects stopped being starved out of
-      the point budget. The operator map (port 9002) is the 3b side of this same stage.</p>`,
+    measured: `
+      <p>Measured again on 6 Dec with the current radar set-up (truck parked at the start /
+      driving 160 m down the haul road), since free-standing machines are kept as objects:
+      the map explained 74 % / 64 % of the points; about 5,700 / 11,500 per second went
+      on. After the drive the map held 3,648 cells: 2,390 drivable, 602 slope, 401 wall,
+      127 edge, 124 obstacle, 4 pit. Of the echoes of the haul truck parked 32 m away
+      behind the road berm, 97 % went on (25 % before), and it was labelled machine.</p>`,
+    why: `<p>The map is both a result and a tool. As a result it is the contour map of the
+      viewer, the hazard cells on the cabin windshield, and what JARVIS measures distances
+      on. As a tool it clears away the ground and walls, which are most of all echoes, so
+      the next stages look only at what might be an object.</p>`,
   },
   {
-    short: "HDBSCAN on (x, y, z, radial velocity)", id: "clustering", step: "STEP 4", title: "Clustering — HDBSCAN", params: true,
-    algorithm: "Hierarchical Density-Based Spatial Clustering of Applications with Noise, "
-               + "over sliding time windows on standardized (x, y, z, radial velocity)",
-    io: "in → residual rows per window · out → clusters {centroid, mean velocity, snr, points, probability}",
+    short: "Groups the remaining points into object candidates", id: "clustering", step: "STEP 4", title: "Clustering: HDBSCAN", params: true,
+    algorithm: "HDBSCAN (hierarchical density-based clustering), per one-second window, on position and radial velocity scaled to equal weight",
+    does: "Collects the surviving points for one window and finds the groups that lie densely together. Each group is a candidate object; scattered points are left as noise.",
+    io: "in → rows the map cannot explain · out → per window: clusters {centre, mean radial velocity, strength, points, membership probability} + one noise group",
+    figure: FIGURES.clustering,
+    caption: "Left: dense groups become clusters, sparse points stay noise. Right: with radial speed as a fourth dimension, a walker separates from the wall behind them even where their positions overlap.",
     what: `
-      <p>Surviving points are collected into windows of <code>window_s</code> seconds and
-      grouped into object candidates. The grouping problem is hard because the number of
-      objects is unknown, their point density varies hugely with range, and terrain remnants
-      must be allowed to stay "noise" instead of being forced into a cluster. That is
-      exactly the profile of <b>HDBSCAN</b>.</p>
-      <h3>How HDBSCAN works</h3>
+      <p>How many objects there are is not known in advance, a near object gives hundreds
+      of points and a far one a handful, and leftovers of terrain must be allowed to
+      belong to nothing. HDBSCAN handles all three.</p>
       <ol>
-        <li><b>Core distance.</b> For every point, the distance to its k-th nearest neighbour
-            (k = <code>min_samples</code>) is computed. Small core distance = dense
-            neighbourhood. This is a local density estimate.</li>
-        <li><b>Mutual reachability distance.</b> The distance between two points a, b is
-            redefined as <code>max(core(a), core(b), d(a,b))</code>. Sparse points are pushed
-            away from everything, so noise cannot act as a bridge between clusters.</li>
-        <li><b>Minimum spanning tree.</b> A tree connecting all points with minimum total
-            mutual-reachability weight is built, then edges are removed longest-first. This
-            sweep produces a <b>hierarchy</b>: every density level yields a clustering.</li>
-        <li><b>Condensation.</b> Branches that never hold at least
-            <code>min_cluster_size</code> points are not clusters — their points "fall out"
-            as noise. What remains is a small tree of candidate clusters.</li>
-        <li><b>Stability selection.</b> Each candidate is scored by how long it survives
-            across density levels (excess of mass). The most stable, non-overlapping set is
-            returned. Points in no stable cluster get label −1 (noise) and each clustered
-            point gets a membership <i>probability</i>, which the pipeline carries along.</li>
+        <li><b>Window.</b> Points are collected for <code>window_s</code> (1 s). If more than
+            <code>max_points</code> arrive, a random selection of that many is used.</li>
+        <li><b>Equal weight.</b> x, y, z and radial velocity (when
+            <code>use_velocity</code> is on) are each scaled to zero mean and unit spread
+            within the window, so metres and metres per second count alike.</li>
+        <li><b>Local density.</b> For every point: the distance to its k-th nearest
+            neighbour (k = <code>min_samples</code>, or <code>min_cluster_size</code> when
+            0). A small distance means a dense neighbourhood.</li>
+        <li><b>Mutual reachability.</b> The distance between two points is taken as the
+            largest of their two density distances and their real distance. Sparse points
+            are thereby pushed away from everything and cannot bridge two groups.</li>
+        <li><b>Hierarchy.</b> All points are joined into a minimum spanning tree with these
+            distances, and its links are cut from the longest down. Every cutting level is
+            one possible grouping.</li>
+        <li><b>Condensing.</b> A branch that never holds <code>min_cluster_size</code> points
+            is not a cluster; its points fall out as noise.</li>
+        <li><b>Choosing.</b> Of the remaining candidates, those that persist over the widest
+            range of levels are kept. Every point of a cluster gets a membership
+            probability.</li>
       </ol>
-      <p>Unlike k-means there is no cluster count to guess; unlike DBSCAN there is no single
-      global radius — essential here, since a worker at 10 m is hundreds of points but at
-      60 m only a handful. The four features are standardized (zero mean, unit variance) so
-      metres and m/s are comparable; with <code>use_velocity</code> on, radial velocity acts
-      as a fourth dimension that cleanly splits a <i>moving</i> person from the static wall
-      they are brushing against.</p>
-      <p><code>cluster_selection_epsilon</code> merges clusters closer than a reachability
-      threshold — raise it if one object keeps splitting into several clusters.
-      <code>max_cluster_size</code> stops uniform leftover terrain from swallowing a whole
-      window into one mega-cluster, and <code>max_points</code> is a CPU guard that
-      subsamples a window before fitting (it only engages during map warm-up, when the
-      residual still passes a lot of terrain).</p>`,
-    why: `<p>Output clusters are the pipeline's "object candidate" currency: each carries a
-      centroid, mean radial velocity, SNR statistics, its raw points and HDBSCAN's membership
-      probability — everything the tracker and classifier need. Each cluster is also tagged
-      with <code>map_age_s</code> — how long the terrain map has known the ground it sits
-      on. Static clusters on terrain younger than ~3 s are the <b>approach-frontier
-      warm-up burst</b> (the residual fails open on unlearned ground); the viewer renders
-      them faint until they either firm up (real object) or get explained away.</p>`,
+      <p>Unlike k-means there is no number of clusters to guess; unlike DBSCAN there is no
+      single radius that would have to fit near and far objects alike.
+      <code>cluster_selection_epsilon</code> merges clusters that lie closer than that (raise
+      it if one object keeps splitting); <code>max_cluster_size</code> stops leftover
+      terrain from merging into one huge cluster.</p>`,
+    measured: `
+      <p>About 5,100 / 9,050 points arrived per window, both more than
+      <code>max_points</code> (4,000), so every measured window was thinned to 4,000 at
+      random; an object kept about 4 in 5 / 4 in 9 of its points. Result: 21 / 94 clusters
+      per window, with 176 / 755 points left as noise.</p>`,
+    why: `<p>From here on the pipeline deals with a few dozen candidates instead of thousands
+      of points. Each cluster also carries how long the map has known the ground under it
+      (<code>map_age_s</code>): clusters on ground met moments ago are mostly terrain the
+      map has not learned yet, and the viewer draws them faintly.</p>`,
   },
   {
-    short: "GNN association + Kalman filter", id: "tracker", step: "STEP 5", title: "Object tracker — GNN + Kalman filter",
-    params: true,
-    algorithm: "Global-nearest-neighbour association, per-track constant-velocity Kalman "
-               + "filter, M-of-N confirmation, Doppler ghost gating",
-    io: "in → clusters per window · out → tracks {id, position, velocity, confirmed, coasting, ghost_suspect}",
+    short: "Follows each candidate over time: position, speed, identity", id: "tracker", step: "STEP 5", title: "Object tracker", params: true,
+    algorithm: "Kalman filter (constant velocity) per track + global nearest-neighbour association (Mahalanobis gate, Hungarian method) + confirmation by repeated hits + micro-Doppler gait analysis (Fourier)",
+    does: "Links the clusters of successive windows into tracks: one object, one identity, with a smoothed position and a speed. Only something seen repeatedly becomes a track.",
+    io: "in → clusters per window, truck position · out → confirmed tracks {id, position, velocity, speed, hits, coasting, ghost_suspect, gait_confirmed}",
+    figure: FIGURES.tracker,
+    caption: "One track over seven windows. The filter predicts where the object will be, takes the cluster found near that place, and blends the two. In window 7 no cluster is found: the track coasts on its prediction.",
     what: `
-      <p>Clusters are instantaneous — they have no identity and no memory. The tracker turns
-      them into <b>persistent objects</b> with smoothed positions, velocities and IDs that
-      survive missed windows.</p>
-      <h3>How it works</h3>
       <ol>
-        <li><b>Measurement gating.</b> Only object-like clusters become measurements:
-            at least <code>min_cluster_points</code> points, extent below
-            <code>max_extent_m</code> and density above <code>min_density_per_m2</code>.
-            (Measured: objects are ≤2 m at 6–73 pts/m²; terrain fragments are 17–36 m at
-            ~0.02 pts/m² — a huge separation.)</li>
-        <li><b>Prediction.</b> Each track carries state [x, y, z, vx, vy] and an uncertainty
-            (covariance). Between windows it is predicted forward with a constant-velocity
-            model; <code>accel_std_mps2</code> is the "process noise" — how much unmodelled
-            manoeuvring we allow. Higher follows turns faster but jitters more.</li>
-        <li><b>Association (GNN).</b> Each cluster is assigned to the nearest predicted track
-            within <code>merge_radius_m</code>; unassigned clusters start new tentative
-            tracks.</li>
-        <li><b>Kalman update.</b> The track blends prediction and measurement, weighted by
-            their uncertainties: trust the measurement by <code>meas_std_m</code>, trust the
-            prediction by the accumulated covariance. The result is the optimal (least
-            variance) estimate under these assumptions — smooth positions <i>and</i> a
-            velocity estimate that was never directly measured in x/y.</li>
-        <li><b>M-of-N confirmation.</b> A track is only CONFIRMED after
-            <code>confirm_hits</code> hits within the last <code>confirm_window</code>
-            updates — single-window clutter never becomes an object. A confirmed track
-            survives up to <code>max_misses</code> empty windows ("coasting") before it is
-            dropped.</li>
-        <li><b>Ghost gating.</b> A real object's measured radial velocity must agree with the
-            track's estimated motion; repeated disagreement beyond
-            <code>doppler_tolerance_mps</code> accumulates evidence and flags the track
-            <code>ghost_suspect</code> — multipath mirages move "wrong".</li>
-        <li><b>Micro-Doppler gait analysis.</b> Each track keeps its last ~8 s of raw
-            points. A rigid machine moves every reflector at one radial velocity; a
-            walking human's limbs swing, modulating per-point Doppler around the torso
-            line at the <i>limb cadence</i> (≈2× stride rate, 0.5–4 Hz). Per window the
-            deviation-from-torso series is Fourier-analysed; a strong cadence peak plus
-            sufficient Doppler spread sets <code>gait_confirmed</code> — a physical
-            "this is a person" signal no truck or rock can imitate. Needs ~1.5 s of
-            history; the shape classifier covers the gap.</li>
+        <li><b>Which clusters count.</b> A cluster becomes a measurement only if it looks
+            like an object: at least <code>min_cluster_points</code> points, not longer than
+            <code>max_extent_m</code>, and denser than <code>min_density_per_m2</code>.
+            Clusters whose centres lie within <code>merge_radius_m</code> of each other are
+            merged into one measurement (a walking person often splits into torso and
+            limbs). The tuning table below still describes this value as an association
+            gate; in the code it is this merging distance.</li>
+        <li><b>Predict.</b> Each track holds a state (x, y, z, vx, vy) and how uncertain it
+            is. For the new window the state is moved on at constant velocity and the
+            uncertainty grows by <code>accel_std_mps2</code>: how much the object may have
+            accelerated unseen.</li>
+        <li><b>Associate.</b> For every pair of track and measurement the distance is taken
+            in units of the track's uncertainty (Mahalanobis distance); pairs beyond the
+            99 % gate are impossible. The Hungarian method then picks the pairing with the
+            smallest total distance for all tracks at once, so two tracks never claim the
+            same measurement.</li>
+        <li><b>Update.</b> Prediction and measurement are blended, each weighted by its
+            certainty (<code>meas_std_m</code> for the measurement). The result is a
+            smoothed position and a velocity, which was never measured directly.</li>
+        <li><b>Confirm, coast, drop.</b> An unmatched measurement starts a tentative track.
+            It is confirmed at its <code>confirm_hits</code>-th hit and discarded if it is
+            still unconfirmed after <code>confirm_window</code> windows. A confirmed track
+            with no measurement coasts on its prediction and is dropped after more than
+            <code>max_misses</code> misses in a row. Only confirmed tracks are passed
+            on.</li>
+        <li><b>Doppler check.</b> The radial velocity measured for the cluster is compared
+            with what the track's own velocity implies along the line of sight. Repeated
+            disagreement beyond <code>doppler_tolerance_mps</code> marks the track
+            <code>ghost_suspect</code>. The flag only colours the track in the 3D viewer;
+            the cabin and JARVIS do not use it.</li>
+        <li><b>Gait.</b> A rigid machine moves all its reflectors at one radial velocity; a
+            walking person's arms and legs swing around the torso's. For each radar frame
+            of the last 4 s the torso velocity (the median) is taken out, the remaining
+            swing is followed over time and Fourier-analysed. A clear peak between 0.5 and
+            4 Hz together with enough velocity spread sets <code>gait_confirmed</code>. It
+            needs 1.5 s and 60 points of history.</li>
       </ol>`,
-    why: `<p>The collision-avoidance consumer needs stable object identities and velocity
-      vectors (for time-to-collision), not raw per-second blobs. Confirmation and ghost
-      gating are what keep false alarms tolerable.</p>`,
+    measured: `<p>6 / 58 measurements and 7 / 57 confirmed tracks per window; 1.0 / 1.7 of them
+      gait-confirmed.</p>`,
+    why: `<p>A cluster exists for one second and has no memory. Warnings need to know that
+      this is the same person as a second ago, where they are heading and how fast.
+      Requiring repeated hits keeps one-off clutter from becoming an object.</p>`,
   },
   {
-    short: "Boosted trees + per-track label fusion", id: "classifier", step: "STEP 5b", title: "Object classifier + label fusion",
+    short: "Says what each track is, and which tracks matter", id: "classifier", step: "STEP 5b", title: "Object classifier + label fusion",
     params: true,
-    algorithm: "Gradient-boosted decision trees (HistGradientBoosting) per window "
-               + "+ exponentially-decayed per-track label fusion",
-    io: "in → clusters + tracks · out → per-track class labels (human / machine / rock / structure)",
+    algorithm: "Two models voting per window: gradient-boosted decision trees on 14 cluster features and a PointNet++ network on the raw points; then exponentially fading score fusion per track",
+    does: "Gives every cluster a guess of what it is (human, machine, rock, structure, clutter, ghost) and adds those guesses up over the life of a track into one steady label. Then marks the tracks worth showing.",
+    io: "in → clusters, tracks · out → tracks gain class, class_confidence, significant",
+    figure: FIGURES.classifier,
+    caption: "A single window is an unreliable guess. Adding the shares window after window, with older ones fading, gives the track a label that does not flicker.",
     what: `
-      <p>Knowing <i>that</i> something is there is not the same as knowing <i>what</i> it is:
-      a person demands a larger safety margin than a rock. Each non-noise cluster is
-      described by <b>14 features</b> — geometry (extent, height, point count), motion
-      (speed, velocity spread), signal (mean/max SNR, range-normalized gain) and context
-      (range) — and classified by a <b>gradient-boosted tree ensemble</b>.</p>
-      <h3>How it works</h3>
       <ol>
-        <li><b>Boosted trees.</b> The model is hundreds of small decision trees trained in
-            sequence, each one correcting the errors of the sum of its predecessors
-            (gradient boosting). It natively handles different feature scales and missing
-            values, and outputs a calibrated-ish <i>probability per class</i> — not just a
-            label. It was trained offline (<code>train_classifier.py</code>) on ~15k
-            truth-labelled clusters recorded from the simulator, with grouped train/test
-            splits so the same object never appears on both sides.</li>
-        <li><b>Why per-window output is noisy.</b> A single 1 s snapshot of a static machine
-            fragment can look exactly like a rock. Honest per-window scores are weak
-            (machine F1 ≈ 0.2) — this is a property of the problem, not a bug.</li>
-        <li><b>Track label fusion.</b> A track sees the same object every window. The
-            aggregator keeps a score per label per track: each window all scores decay by
-            <code>decay</code>, then the class probabilities of the nearest classified
-            cluster (within <code>match_radius_m</code>) are added. The running argmax
-            becomes the track's label with its share as confidence. Evidence accumulates:
-            fused track labels reach 99%+ accuracy live, from the same weak windows.</li>
+        <li><b>Boosted trees.</b> Each cluster is described by 14 numbers: point count,
+            extent in x and y, footprint, aspect ratio, density, height, speed, spread of
+            speed, mean and peak echo strength, clustering probability, range, and strength
+            corrected for range. Many small decision trees, each trained to
+            correct the errors of those before it, turn these into a probability per
+            class.</li>
+        <li><b>PointNet++.</b> A small neural network looks at the cluster's points
+            themselves (up to 128, each as offset from the centre, radial velocity and
+            strength) and learns shape and motion patterns that the 14 numbers do not
+            capture.</li>
+        <li><b>Vote.</b> The two probability sets are averaged with
+            <code>pointnet_weight</code> for the network and the rest for the trees. This
+            is what <code>--classifier</code> starts by default; if the network cannot be loaded the
+            trees work alone. Both models were trained offline on clusters recorded from
+            the simulator with their true labels.</li>
+        <li><b>Fusion per track.</b> Every window all scores of a track are multiplied by
+            <code>decay</code>, then the probabilities of the nearest classified cluster
+            (within <code>match_radius_m</code>) are added. A gait confirmation from STEP 5
+            adds <code>gait_weight</code> to "human". The label is the class with the
+            highest score, its confidence that score's share of the total.</li>
+        <li><b>Significant.</b> A track is marked significant when it is gait-confirmed,
+            or moves faster than <code>moving_speed_mps</code>, or has held a label other
+            than clutter or ghost with at least <code>min_significant_confidence</code> for
+            <code>significant_windows</code> windows in a row. Nothing is deleted: the
+            flag only tells the displays what to show.</li>
       </ol>
-      <p><b>Significance (alarm policy).</b> Detection and alerting are different
-      decisions: everything stays tracked, but only <i>significant</i> tracks get
-      full-size markers and labels in the viewer. A track is significant when it
-      moves faster than <code>moving_speed_mps</code>, is gait-confirmed, or holds a
-      non-clutter/ghost label at <code>min_significant_confidence</code> or better for
-      <code>significant_windows</code> consecutive windows. Terrain fragments the
-      classifier already called clutter/ghost shrink to dim dots — sensitivity is
-      untouched, only the shouting stops.</p>
-      <p><code>decay</code> is the memory knob: 0.9 ≈ a ~10-window memory; lower lets labels
-      switch faster when an object is re-identified, higher resists flicker. A track's
-      micro-Doppler <b>gait confirmation</b> (STEP 5) feeds the same fusion: each
-      gait-confirmed window adds <code>gait_weight</code> to the human score — independent
-      physical evidence alongside the learned model. The ML model
-      itself (tree depth, learning rate, class weights) is tuned offline in
-      <code>train_classifier.py</code>, where it can be validated against held-out data.</p>
-      <p><b>PointNet++ backend &amp; hybrid.</b> Passing a <code>.pt</code> model to
-      <code>--classifier</code> swaps the trees for a compact <b>PointNet++</b> network
-      (<code>train_pointnet.py</code>) that consumes each cluster's raw points — (dx, dy,
-      dz, doppler, snr) per point, centered on the centroid — and learns shape, Doppler
-      structure and reflectivity jointly instead of through hand-crafted aggregates.
-      <code>--classifier hybrid</code> (the default) runs <i>both</i> and soft-votes
-      their probabilities per window — <code>pointnet_weight</code> × PointNet++ +
-      the rest × trees — combining the trees' clutter/ghost rejection with the
-      network's human recall. Both are trained on the same truth-labelled JSONL
-      (<code>collect_dataset.py</code> generates balanced campaigns from randomized
-      scenarios); the trees remain the always-available fallback.</p>`,
-    why: `<p>The viewer shows the fused label floating over each track ("HUMAN 99%"), and a
-      collision policy can treat humans, machines and rocks differently.</p>`,
+      <p>In the code the per-window guess is made before the tracker runs and the fusion
+      after it; both belong to this stage.</p>`,
+    measured: `
+      <p>3.5 / 45 significant tracks per window. Parked they were labelled machine 1.0,
+      human 1.0, rock 0.9, clutter 0.6. Driving: clutter 28.5, rock 6.1, human 5.0,
+      machine 4.0, ghost 1.2. The clutter tracks count as significant almost always because their
+      estimated speed is above <code>moving_speed_mps</code> while the truck moves. The
+      cabin windshield and JARVIS leave out every track labelled clutter or ghost; about
+      15 per window carried another label.</p>`,
+    why: `<p>A person needs a wider margin than a rock, and a display that marks every
+      leftover of terrain is ignored. The label and the significant flag are what the
+      windshield and JARVIS choose by.</p>`,
   },
   {
-    short: "Contour-map viewer + dataset logger", id: "consumers", step: "STEP 6", title: "Consumers", params: false,
-    algorithm: "SSE broadcast to the contour-map viewer + optional truth-labelled dataset logger",
-    io: "in → clusters, tracks, terrain snapshots, raw points",
+    short: "Viewer, cabin windshield, dataset logger", id: "consumers", step: "STEP 6", title: "Consumers", params: false,
+    algorithm: "No algorithm: the results are pushed to whoever listens (server-sent events) and nothing flows back",
+    does: "Shows the results. Three listeners take the map, the tracks and the truck's pose; none of them changes what the pipeline does.",
+    io: "in → raw points, clusters, tracks, map snapshots, truck pose",
     what: `
-      <p>Nothing here feeds back into perception. The <a href="/">viewer (9002)</a> renders
-      the stage outputs — raw layers, clusters, tracks, and the terrain contour map.
-      <code>--log-dataset</code> taps the same hooks and writes truth-labelled JSONL samples
-      (used to train the classifier). The cabin world on
-      <a href="http://localhost:9001/">9001</a> shows the simulator's ground truth for
-      comparison — deliberately kept separate from everything the radar inferred.</p>`,
-    why: `<p>Keeping consumers hook-based means any stage can be watched, logged or replaced
-      without touching the pipeline itself.</p>`,
+      <ul>
+        <li><b>3D viewer</b> (<a href="/">port 9002</a>): every layer for inspection: raw
+            points per radar, clusters, tracks with labels, the contour map.</li>
+        <li><b>Cabin</b> (<a href="http://localhost:9001/">port 9001</a>): the scene drawn
+            there is the simulator's own world, in fog. The HUD on the windshield is the
+            pipeline's result laid over it: hazard cells of the map, the distance lines of
+            the truck's path, and markers for significant tracks that are labelled human or
+            machine, are gait-confirmed, or really move.</li>
+        <li><b>Dataset logger</b> (STEP 6b, <code>--log-dataset</code>): writes clusters and
+            tracks with the simulator's true labels to a file, for training the
+            classifier.</li>
+        <li><b>JARVIS</b> (STEP 6c, <code>--assistant</code>): described below.</li>
+      </ul>`,
+    why: `<p>Because every listener is attached through a hook, any of them can be switched
+      off or replaced without touching the stages above.</p>`,
+  },
+  {
+    short: "Speaks: STOP alerts, answers, distance call-outs", id: "voice", step: "STEP 6c", title: "JARVIS: announcements, answers and guiding", params: false, voice: true,
+    algorithm: "Geometry on the ground map (path strip, flank scan, gaps) + rules for when to speak + a local language model (Ollama) for wording, fact-checked against the radar data + Whisper for speech input",
+    does: "Turns the map, the tracks and the truck's motion into the few facts a driver needs, and says them: unprompted when the truck has to stop, on request when the operator asks, and continuously while guiding the truck past something.",
+    io: "in → truck pose, tracks, map snapshots, operator speech · out → spoken sentences and captions in the cabin (9001)",
+    figure: FIGURES.voice,
+    caption: "Top view. Distances are measured from the truck's body: along the strip it is about to drive over, and outward from each side.",
+    what: `
+      <h3>The situation</h3>
+      <ul>
+        <li><b>Danger zone</b>: the strip the truck would drive over in the next
+            <code>danger_zone_m</code>, ahead and behind, following the steering up to
+            <code>path_max_turn_deg</code>. Every map hazard and every track in it is
+            listed with its distance, and where the mapped ground ends.</li>
+        <li><b>Sides</b>: from each flank the ground is followed outward along the whole
+            truck, to where it really falls below the truck's own level (a drop-off) or
+            meets a wall.</li>
+        <li><b>Room to manoeuvre</b>: the clearance at each side, the narrowest free width
+            along the way, and beside anything on the path the gap at each side of it and
+            whether the truck fits.</li>
+      </ul>
+      <h3>When it speaks</h3>
+      <ul>
+        <li><b>STOP alert, unprompted.</b> A hazard on the path is announced as soon as the
+            truck could no longer stop comfortably: the distance covered while the alert
+            is worded and spoken (<code>alert_lead_s</code>), while the operator reacts and
+            the truck brakes, plus <code>alert_margin_m</code>. Beside the moving truck an
+            object nearer than <code>side_alert_m</code> or a drop-off nearer than
+            <code>side_edge_alert_m</code> is announced. One announcement covers everything
+            in the zone; at most one every <code>announce_every_s</code>. The language
+            model words it; if it is late, the sentence is built from the data. In the
+            cabin a newer alert cuts off an older one that is still being spoken, and one
+            that cannot start within <code>alert_max_age_s</code>
+            (<code>web/cabin_config.json</code>) is shown but not spoken.</li>
+        <li><b>Answers.</b> Speech is turned into text (Whisper) and sorted by plain rules.
+            "Can I go?", "how much room?", "is he moving?" are answered straight from the
+            data, exactly and at once: yes when the path is free for
+            <code>go_room_m</code>. Open questions and small talk go to the language model,
+            and its reply is checked against the data before it is spoken.</li>
+        <li><b>Guiding.</b> On "guide me past it" JARVIS calls out what changes while the
+            truck creeps: the distance in front from <code>guide_front_m</code>, a side
+            clearance from <code>guide_side_m</code>, and "Stop" at
+            <code>guide_stop_m</code>, at most every <code>guide_every_s</code>. These
+            call-outs take the place of the STOP alerts until guiding ends.</li>
+      </ul>
+      <p>The settings below take effect at once and are written to
+      <code>jarvis_config.json</code>.</p>`,
+    why: `<p>In fog the operator cannot keep looking at the map; a spoken sentence reaches
+      them anyway. The distances decide between an alert that comes too late to act on
+      and one that comes so often it is ignored. <b>Mind the stopping distance:</b> at
+      25 km/h the truck needs about 21 m to stop, so a hazard announced at 5 m can only
+      be stopped for below about 9 km/h.</p>`,
   },
 ];
 
-// Arrows between flow nodes + side branches of the state diagram.
+// The flow chart: stage, what leaves it per second (measured while driving), and a note.
 const FLOW = [
-  ["radar", "TCP JSON frames @ 20 Hz"],
-  ["scheduler", "world rows [t, x, y, z, v, snr]"],
-  ["ground_filter", "physically plausible points"],
-  ["terrain_map", "map-unexplained points", "terrain snapshot → contour map (9002)"],
-  ["clustering", "object candidates per window"],
-  ["tracker", "confirmed tracks"],
-  ["classifier", "labelled tracks", "truth-labelled JSONL → --log-dataset"],
-  ["consumers", null],
+  ["radar", 33500, "33,500 echoes", "in 100 frames"],
+  ["scheduler", 33500, "33,500 points", "now in site coordinates"],
+  ["ground_filter", 32300, "32,300 points", "3.5 % removed"],
+  ["terrain_map", 9050, "9,050 points", "72 % explained by the map"],
+  ["clustering", 94, "94 clusters", "from 4,000 points at most"],
+  ["tracker", 57, "57 confirmed tracks", ""],
+  ["classifier", 45, "45 significant tracks", "15 not clutter or ghost"],
 ];
+const OUTPUTS = [
+  ["consumers", "3D viewer", "port 9002 · every layer", "view"],
+  ["consumers", "Cabin windshield", "port 9001 · HUD in fog", "hud"],
+  ["voice", "JARVIS", "STEP 6c · speaks", "voice"],
+  ["consumers", "Dataset logger", "STEP 6b · training data", "log"],
+];
+const ICONS = {
+  radar: `<circle cx="8" cy="36" r="4" class="i-fill"/><path class="i" d="M16 34a10 10 0 0 0-6-6M24 34A18 18 0 0 0 12 20M33 34A27 27 0 0 0 14 11"/>`,
+  scheduler: `<path class="i" d="M6 6v32h32"/><circle cx="28" cy="16" r="4" class="i-fill"/><path class="i dash" d="M6 38L28 16"/>`,
+  ground_filter: `<path class="i" d="M4 26h36"/><circle cx="12" cy="20" r="3" class="i-fill"/><circle cx="24" cy="18" r="3" class="i-fill"/><circle cx="34" cy="21" r="3" class="i-fill"/><path class="i-bad" d="M18 32l8 8m0-8l-8 8"/>`,
+  terrain_map: `<rect x="4" y="4" width="11" height="11" class="c1"/><rect x="17" y="4" width="11" height="11" class="c1"/><rect x="30" y="4" width="11" height="11" class="c3"/><rect x="4" y="17" width="11" height="11" class="c2"/><rect x="17" y="17" width="11" height="11" class="c1"/><rect x="30" y="17" width="11" height="11" class="c3"/><rect x="4" y="30" width="11" height="11" class="c4"/><rect x="17" y="30" width="11" height="11" class="c5"/><rect x="30" y="30" width="11" height="11" class="c1"/>`,
+  clustering: `<circle cx="14" cy="14" r="10" class="i"/><circle cx="10" cy="12" r="2" class="i-fill"/><circle cx="16" cy="10" r="2" class="i-fill"/><circle cx="15" cy="18" r="2" class="i-fill"/><circle cx="32" cy="31" r="9" class="i"/><circle cx="30" cy="28" r="2" class="i-fill"/><circle cx="35" cy="33" r="2" class="i-fill"/><circle cx="36" cy="10" r="1.6" class="i-dim"/><circle cx="8" cy="36" r="1.6" class="i-dim"/>`,
+  tracker: `<path class="i" d="M4 38C14 34 16 22 26 18s10-6 14-12"/><circle cx="4" cy="38" r="3" class="i-fill"/><circle cx="19" cy="24" r="3" class="i-fill"/><circle cx="32" cy="14" r="3" class="i-fill"/><path class="i" d="M34 4h7v7"/>`,
+  classifier: `<path class="i" d="M4 10h24l12 12-12 12H4z"/><circle cx="12" cy="22" r="3" class="i-fill"/>`,
+  view: `<rect x="4" y="6" width="36" height="24" rx="3" class="i"/><path class="i" d="M16 38h12M22 30v8"/>`,
+  hud: `<path class="i" d="M8 8h28l6 26H2z"/><path class="i dash" d="M18 34l3-14M26 34l-3-14"/>`,
+  voice: `<path class="i" d="M6 6h32v22H20l-8 8v-8H6z"/><path class="i" d="M14 14h16M14 20h10"/>`,
+  log: `<path class="i" d="M10 4h18l8 8v28H10z"/><path class="i" d="M16 18h14M16 25h14M16 32h9"/>`,
+};
 
 const fc = document.getElementById("fc");
 const sectionsRoot = document.getElementById("sections");
 const status = document.getElementById("status");
 let current = null;  // latest GET /tuning payload
+let voiceConfig = null;  // latest GET /voice/config payload (null: JARVIS is not running)
 
 function el(tag, cls, html) {
   const node = document.createElement(tag);
@@ -462,19 +807,43 @@ function el(tag, cls, html) {
 }
 
 function renderFlow() {
-  fc.replaceChildren();
-  for (const [id, arrowLabel, branch] of FLOW) {
-    const info = SECTIONS.find(s => s.id === id);
-    const row = el("div", "fc-row");
-    const node = el("a", "fc-node");
-    node.href = "#sec-" + id;
-    node.innerHTML = `<span class="tag">${info.step}</span><b>${info.title}</b>` +
-                     `<small>${info.short}</small>`;
-    row.append(node);
-    if (branch) row.append(el("div", "fc-branch", "→ <b>branch</b><br>" + branch));
-    fc.append(row);
-    if (arrowLabel) fc.append(el("div", "fc-arrow", `<small>${arrowLabel}</small>▼`));
-  }
+  const cardX = 20, cardW = 470, cardH = 62, step = 100, top = 16;
+  const midX = cardX + 60, busY = top + FLOW.length * step + 12;
+  const outY = busY + 26, outW = 200, outGap = 13, height = outY + 78;
+  const section = id => SECTIONS.find(s => s.id === id);
+  const card = (x, y, w, h, href, icon, tag, title, sub) =>
+    `<a href="#sec-${href}"><rect class="fc-card" x="${x}" y="${y}" width="${w}" height="${h}" rx="9"/>` +
+    `<g transform="translate(${x + 10} ${y + (h - 44) / 2})">${ICONS[icon]}</g>` +
+    (tag ? `<text class="fc-tag" x="${x + 66}" y="${y + 19}">${tag}</text>` : "") +
+    `<text class="fc-title" x="${x + 66}" y="${y + (tag ? 37 : 26)}">${title}</text>` +
+    `<text class="fc-sub" x="${x + 66}" y="${y + (tag ? 53 : 44)}">${sub}</text></a>`;
+  let svg = `<svg viewBox="0 0 880 ${height}" role="img" aria-label="Process flow of the pipeline">`;
+  const largest = Math.log10(FLOW[0][1]);
+  FLOW.forEach(([id, count, label, note], index) => {
+    const info = section(id), y = top + index * step;
+    svg += card(cardX, y, cardW, cardH, id, id, info.step, info.title.split(":")[0], info.short);
+    // What leaves the stage: an arrow, a bar whose length shows how much is left, and the count.
+    const last = index === FLOW.length - 1;
+    const y2 = last ? busY : y + step;
+    svg += `<line class="fc-line" x1="${midX}" y1="${y + cardH}" x2="${midX}" y2="${y2 - (last ? 0 : 2)}"${last ? "" : ' marker-end="url(#ah)"'}/>`;
+    const barW = 14 + 210 * Math.log10(count) / largest, barY = y + cardH + 13;
+    svg += `<rect class="fc-bar" x="${midX + 16}" y="${barY}" width="${barW.toFixed(0)}" height="11" rx="3"/>` +
+           `<text class="fc-count" x="${midX + 26 + barW}" y="${barY + 10}">${label}` +
+           (note ? `<tspan class="fc-note" dx="8">${note}</tspan>` : "") + `</text>`;
+  });
+  // Side branches: the ground map and the truck's pose also go to the listeners.
+  const mapY = top + 3 * step + cardH / 2, poseY = top + 1 * step + cardH / 2;
+  svg += `<path class="fc-line dash" d="M${cardX + cardW} ${mapY}H830V${busY}"/>` +
+         `<text class="fc-note" x="${cardX + cardW + 12}" y="${mapY - 7}">ground map, once a second</text>` +
+         `<path class="fc-line dash" d="M${cardX + cardW} ${poseY}H856V${busY}"/>` +
+         `<text class="fc-note" x="${cardX + cardW + 12}" y="${poseY - 7}">truck pose, every frame</text>`;
+  svg += `<line class="fc-line" x1="${cardX + outW / 2}" y1="${busY}" x2="856" y2="${busY}"/>`;
+  OUTPUTS.forEach(([id, title, sub, icon], index) => {
+    const x = cardX + index * (outW + outGap);
+    svg += `<line class="fc-line" x1="${x + outW / 2}" y1="${busY}" x2="${x + outW / 2}" y2="${outY - 2}" marker-end="url(#ah)"/>` +
+           card(x, outY, outW, 58, id, icon, "", title, sub);
+  });
+  fc.innerHTML = svg + "</svg>";
 }
 
 function paramsTable(key, stage) {
@@ -519,11 +888,101 @@ function paramsTable(key, stage) {
   return wrap;
 }
 
+// JARVIS announcement settings (GET/POST /voice/config). Unlike the stage
+// tuning above they are written to jarvis_config.json as soon as they are
+// applied, so they need no "Save on server".
+function voiceShow(scope) {
+  for (const control of scope.querySelectorAll("[data-param]")) {
+    control.value = voiceConfig.settings[control.dataset.param].value;
+    control.classList.remove("changed");
+  }
+}
+
+function voiceTable() {
+  const wrap = el("div");
+  wrap.append(el("h3", "", "Announcement, conversation and guiding settings — applied at once and saved"));
+  const table = el("table");
+  for (const [name, spec] of Object.entries(voiceConfig.settings)) {
+    const row = el("tr");
+    row.append(el("td", "name", `${name}<small>live · saved</small>`));
+    row.append(el("td", "help", spec.help));
+    const ctl = el("td", "ctl");
+    let control;
+    if (spec.choices.length) {
+      control = document.createElement("select");
+      for (const choice of spec.choices) control.append(new Option(choice, choice));
+    } else {
+      control = document.createElement("input");
+      control.type = "number";
+      control.min = spec.min;
+      control.max = spec.max;
+      control.step = "any";
+    }
+    control.dataset.param = name;
+    control.addEventListener("input", () => control.classList.add("changed"));
+    ctl.append(control);
+    ctl.append(el("small", "", spec.choices.length ? `default ${spec.default}`
+      : `${spec.min} … ${spec.max} · default ${spec.default}`));
+    row.append(ctl);
+    table.append(row);
+  }
+  wrap.append(table);
+  voiceShow(wrap);
+  const actions = el("div", "actions");
+  const apply = el("button", "", "Apply changes");
+  const reset = el("button", "", "Reset to defaults");
+  const result = el("span", "result");
+  apply.addEventListener("click", () => submitVoice(wrap, result, false));
+  reset.addEventListener("click", () => submitVoice(wrap, result, true));
+  actions.append(apply, reset, result);
+  wrap.append(actions);
+  return wrap;
+}
+
+async function submitVoice(scope, result, toDefaults) {
+  const changes = {};
+  for (const control of scope.querySelectorAll("[data-param]")) {
+    const spec = voiceConfig.settings[control.dataset.param];
+    if (toDefaults) {
+      if (spec.value !== spec.default) changes[control.dataset.param] = spec.default;
+    } else if (control.classList.contains("changed")) {
+      changes[control.dataset.param] = spec.choices.length ? control.value : Number(control.value);
+    }
+  }
+  if (!Object.keys(changes).length) {
+    result.textContent = "nothing changed";
+    result.className = "result";
+    voiceShow(scope);
+    return;
+  }
+  try {
+    const response = await fetch("/voice/config", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(changes),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    voiceConfig = data;
+    voiceShow(scope);
+    result.textContent = `applied: ${data.changed.join(", ")} · `
+      + (data.saved ? `saved to ${data.saved.split(/[\\/]/).pop()}`
+                    : "NOT saved (file not writable) - lasts until the pipeline stops");
+    result.className = data.saved ? "result ok" : "result err";
+  } catch (error) {
+    result.textContent = error.message;
+    result.className = "result err";
+  }
+}
+
 function renderSections() {
   sectionsRoot.replaceChildren();
   for (const info of SECTIONS) {
-    const section = el("section", info.params ? "" : "passive");
+    const section = el("section", info.params || info.voice ? "" : "passive");
     section.id = "sec-" + info.id;
+    if (info.voice) {
+      section.append(el("span", "badge " + (voiceConfig ? "on" : "off"),
+                        voiceConfig ? "RUNNING" : "NOT RUNNING"));
+    }
     if (info.params) {
       const stage = current && current.stages[info.id];
       const attached = stage && stage.attached;
@@ -532,15 +991,26 @@ function renderSections() {
     }
     section.append(el("div", "step-tag", info.step),
                    el("h2", "", info.title),
-                   el("p", "algo", info.algorithm),
-                   el("div", "io", info.io),
-                   el("div", "", info.what),
-                   el("h3", "", "Why it matters"),
-                   el("div", "", info.why));
+                   el("p", "algo", "<b>Algorithm:</b> " + info.algorithm),
+                   el("p", "does", info.does),
+                   el("div", "io", info.io));
+    if (info.figure) {
+      section.append(el("figure", "fig", info.figure + `<figcaption>${info.caption}</figcaption>`));
+    }
+    section.append(el("h3", "", "How it works"), el("div", "", info.what));
+    if (info.measured) {
+      section.append(el("h3", "", "Measured"), el("div", "measured", info.measured));
+    }
+    section.append(el("h3", "", "Why it matters"), el("div", "", info.why));
     if (info.params && current && current.stages[info.id]) {
       section.append(paramsTable(info.id, current.stages[info.id]));
     } else if (info.params) {
       section.append(el("p", "io", "Parameter values unavailable — start scheduler.py to tune live."));
+    } else if (info.voice && voiceConfig) {
+      section.append(voiceTable());
+    } else if (info.voice) {
+      section.append(el("p", "io", "JARVIS is not running — start scheduler.py with --assistant to "
+        + "change these here. They can always be edited in jarvis_config.json."));
     }
     sectionsRoot.append(section);
   }
@@ -602,6 +1072,12 @@ async function load() {
     current = null;
     status.textContent = `pipeline offline (${error.message}) — showing documentation only`;
     status.className = "err";
+  }
+  try {
+    const response = await fetch("/voice/config", { cache: "no-store" });
+    voiceConfig = response.ok ? await response.json() : null;
+  } catch (error) {
+    voiceConfig = null;
   }
   renderFlow();
   renderSections();
